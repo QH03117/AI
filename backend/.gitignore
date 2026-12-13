@@ -10,3 +10,4 @@ venv/
 
 # 其他系统文件
 .DS_Store
+interview.db
