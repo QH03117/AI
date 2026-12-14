@@ -3,7 +3,9 @@ import json
 import time
 import sqlite3
 import uuid
-from fastapi import FastAPI
+import hashlib
+from datetime import datetime
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from openai import OpenAI
@@ -26,11 +28,9 @@ client = OpenAI(
     base_url="https://dashscope.aliyuncs.com/compatible-mode/v1" 
 )
 
-# ================= 数据库初始化 =================
 def init_db():
     conn = sqlite3.connect("interview.db")
     cursor = conn.cursor()
-    # 创建表：记录每个会话的每一条消息
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS messages (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -39,12 +39,33 @@ def init_db():
             content TEXT
         )
     """)
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS users (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            username TEXT UNIQUE,
+            password_hash TEXT,
+            created_at TEXT
+        )
+    """)
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS reports (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER,
+            session_id TEXT,
+            job_type TEXT,
+            total_score INTEGER,
+            report_json TEXT,
+            created_at TEXT
+        )
+    """)
     conn.commit()
     conn.close()
 
 init_db()
 
-# 辅助函数：存消息、取消息
+def hash_pwd(pwd: str):
+    return hashlib.sha256(pwd.encode()).hexdigest()
+
 def save_message(session_id: str, role: str, content: str):
     conn = sqlite3.connect("interview.db")
     cursor = conn.cursor()
@@ -63,25 +84,69 @@ def get_history(session_id: str):
 # ================= 请求模型 =================
 class StartRequest(BaseModel):
     job_type: str = "java_backend"
+    style: str = "normal"   # normal | strict
 
 class ChatRequest(BaseModel):
     session_id: str
     user_text: str
 
-# ================= 接口 =================
+class AuthRequest(BaseModel):
+    username: str
+    password: str
+
+# ================= 账号接口 =================
+@app.post("/api/auth/register")
+async def register(req: AuthRequest):
+    username = req.username.strip()
+    if not username or not req.password:
+        raise HTTPException(status_code=400, detail="账号或密码不能为空")
+    conn = sqlite3.connect("interview.db")
+    cursor = conn.cursor()
+    cursor.execute("SELECT id FROM users WHERE username = ?", (username,))
+    if cursor.fetchone():
+        conn.close()
+        raise HTTPException(status_code=400, detail="用户名已存在")
+    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    cursor.execute("INSERT INTO users (username, password_hash, created_at) VALUES (?, ?, ?)", 
+                   (username, hash_pwd(req.password), now))
+    user_id = cursor.lastrowid
+    conn.commit()
+    conn.close()
+    return {"message": "注册成功", "user": {"id": user_id, "username": username}}
+
+@app.post("/api/auth/login")
+async def login(req: AuthRequest):
+    username = req.username.strip()
+    conn = sqlite3.connect("interview.db")
+    cursor = conn.cursor()
+    cursor.execute("SELECT id, username, password_hash FROM users WHERE username = ?", (username,))
+    row = cursor.fetchone()
+    conn.close()
+    if not row or row[2] != hash_pwd(req.password):
+        raise HTTPException(status_code=400, detail="用户名或密码错误")
+    return {"message": "登录成功", "user": {"id": row[0], "username": row[1]}}
+
+# ================= 面试与报告接口 =================
 @app.post("/api/interview/start")
 async def start_interview(request: StartRequest):
-    # 改用 UUID 作为 session_id，避免并发时冲突
     session_id = str(uuid.uuid4())
     
-    system_prompt = f"""你是一个严格但友善的{request.job_type}岗位面试官。
+    # 根据 style 动态切换面试官人设 Prompt
+    if request.style == "strict":
+        system_prompt = f"""你是一个极其严厉、高压、快节奏的{request.job_type}岗位资深面试官。
+你的风格要求：
+1. 语气冷静严肃，不轻易夸奖，对模糊、敷衍、背诵式的回答要直接指出问题并打断追问。
+2. 每次只问一个尖锐问题，重点深挖底层原理、边界条件和项目真实性。
+3. 如果候选人回答太浅，立刻连续追问细节（如具体参数、为什么这么设计、出故障怎么排查）。
+4. 不要长篇大论，保持面试压迫感。"""
+        welcome_msg = "我是本次面试官。时间有限，请直接开始自我介绍，重点讲你的技术栈和核心项目。"
+    else:
+        system_prompt = f"""你是一个严格但友善的{request.job_type}岗位面试官。
 请根据候选人的回答，进行深入的追问。如果候选人回答得不好，可以适当提示；
 如果回答得好，请深挖底层原理。每次只问一个问题，不要长篇大论。
 当候选人明确表示想结束面试时，请结束对话。"""
-    
-    welcome_msg = "你好，我是今天的面试官。请先做一个简单的自我介绍。"
-    
-    # 写入数据库
+        welcome_msg = "你好，我是今天的面试官。请先做一个简单的自我介绍。"
+
     save_message(session_id, "system", system_prompt)
     save_message(session_id, "assistant", welcome_msg)
     
@@ -92,12 +157,10 @@ async def start_interview(request: StartRequest):
 
 @app.post("/api/interview/chat")
 async def chat(request: ChatRequest):
-    # 从数据库取历史
     history = get_history(request.session_id)
     if not history:
         return {"error": "会话不存在", "reply": "会话已失效，请重新开始", "is_finished": True}
     
-    # 存入用户的话
     save_message(request.session_id, "user", request.user_text)
     history.append({"role": "user", "content": request.user_text})
     
@@ -114,18 +177,15 @@ async def chat(request: ChatRequest):
             temperature=0.7,
             max_tokens=200
         )
-        
         ai_reply = response.choices[0].message.content
-        # 存入 AI 的话
         save_message(request.session_id, "assistant", ai_reply)
-        
         return {"reply": ai_reply, "is_finished": False}
     except Exception as e:
         print(f"大模型调用报错: {e}")
         return {"reply": "抱歉，我刚刚走神了，你能再说一遍吗？", "is_finished": False}
 
 @app.post("/api/interview/report")
-async def generate_report(session_id: str):
+async def generate_report(session_id: str, user_id: int = None, job_type: str = "java_backend"):
     history = get_history(session_id)
     if not history:
         return {"error": "会话不存在"}
@@ -157,6 +217,13 @@ async def generate_report(session_id: str):
 {chat_text}
 """
 
+    def parse_report(json_str):
+        try:
+            return json.loads(json_str)
+        except json.JSONDecodeError:
+            clean_str = json_str.replace("```json", "").replace("```", "").strip()
+            return json.loads(clean_str)
+
     try:
         print("正在生成评估报告...")
         response = client.chat.completions.create(
@@ -165,17 +232,9 @@ async def generate_report(session_id: str):
             temperature=0.5, 
             max_tokens=500
         )
-        
         report_json_str = response.choices[0].message.content
+        report_data = parse_report(report_json_str)
         print("报告生成成功！")
-        
-        try:
-            report_data = json.loads(report_json_str)
-            return {"report": report_data}
-        except json.JSONDecodeError:
-            clean_str = report_json_str.replace("```json", "").replace("```", "").strip()
-            return {"report": json.loads(clean_str)}
-            
     except Exception as e:
         if "429" in str(e):
             print("触发限流，等待 3 秒后自动重试...")
@@ -188,12 +247,42 @@ async def generate_report(session_id: str):
                     max_tokens=500
                 )
                 report_json_str = response.choices[0].message.content
-                try:
-                    return {"report": json.loads(report_json_str)}
-                except json.JSONDecodeError:
-                    clean_str = report_json_str.replace("```json", "").replace("```", "").strip()
-                    return {"report": json.loads(clean_str)}
+                report_data = parse_report(report_json_str)
             except Exception as retry_e:
                 return {"error": f"重试依然失败: {retry_e}"}
         else:
             return {"error": str(e)}
+
+    if user_id:
+        conn = sqlite3.connect("interview.db")
+        cursor = conn.cursor()
+        now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        cursor.execute("""
+            INSERT INTO reports (user_id, session_id, job_type, total_score, report_json, created_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+        """, (user_id, session_id, job_type, report_data.get("total_score", 0), json.dumps(report_data, ensure_ascii=False), now))
+        conn.commit()
+        conn.close()
+
+    return {"report": report_data}
+
+@app.get("/api/reports/{user_id}")
+async def get_user_reports(user_id: int):
+    conn = sqlite3.connect("interview.db")
+    cursor = conn.cursor()
+    cursor.execute("""
+        SELECT id, job_type, total_score, report_json, created_at 
+        FROM reports WHERE user_id = ? ORDER BY id DESC
+    """, (user_id,))
+    rows = cursor.fetchall()
+    conn.close()
+    result = []
+    for r in rows:
+        result.append({
+            "id": r[0],
+            "job_type": r[1],
+            "total_score": r[2],
+            "report": json.loads(r[3]),
+            "created_at": r[4]
+        })
+    return {"reports": result}
