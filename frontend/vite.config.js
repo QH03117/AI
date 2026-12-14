@@ -3,5 +3,6 @@ import vue from '@vitejs/plugin-vue'
 
 export default defineConfig({
   plugins: [vue()],
-  base: '/AI/', // ⚠️ 仓库名为 AI，前后必须带斜杠
+  // 优先使用 Actions 注入的路径，本地开发则回退到 '/AI/'
+  base: process.env.VITE_BASE_URL || '/AI/', 
 })
