@@ -29,11 +29,17 @@ jobs:
         with:
           node-version: 20
 
+      - name: Setup Pages
+        id: pages
+        uses: actions/configure-pages@v4
+
       - name: Install & Build
         working-directory: ./frontend
         run: |
           npm install
           npm run build
+        env:
+          VITE_BASE_URL: ${{ steps.pages.outputs.base_path }}/
 
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
