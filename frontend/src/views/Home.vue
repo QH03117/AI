@@ -35,6 +35,21 @@
 
     <!-- 5. 右上角控制栏 -->
     <div class="top-controls">
+      <!-- 账号相关 -->
+      <template v-if="currentUser">
+        <button class="ctrl-btn user-btn" @click="openHistoryModal">
+          📜 {{ isEnglish ? 'History' : '历史报告' }}
+        </button>
+        <button class="ctrl-btn" @click="logout">
+          👤 {{ currentUser.username }} ({{ isEnglish ? 'Logout' : '退出' }})
+        </button>
+      </template>
+      <template v-else>
+        <button class="ctrl-btn" @click="openAuthModal('login')">
+          🔑 {{ isEnglish ? 'Login / Register' : '登录 / 注册' }}
+        </button>
+      </template>
+
       <button class="ctrl-btn lang-btn" @click="toggleLang">
         {{ isEnglish ? '中' : 'EN' }}
       </button>
@@ -49,14 +64,14 @@
       <p class="sub-title">{{ isDarkMode ? t.subtitleDark : t.subtitleLight }}</p>
       
       <div class="cards-container">
-        <div class="role-card card-java" @click="openDurationModal('java_backend')">
+        <div class="role-card card-java" @click="handleSelectJob('java_backend')">
           <div class="icon">☕</div>
           <h2>{{ t.javaTitle }}</h2>
           <p>{{ t.javaDesc }}</p>
           <div class="btn-arrow">{{ t.startBtn }} →</div>
         </div>
         
-        <div class="role-card card-web" @click="openDurationModal('web_frontend')">
+        <div class="role-card card-web" @click="handleSelectJob('web_frontend')">
           <div class="icon">🌐</div>
           <h2>{{ t.webTitle }}</h2>
           <p>{{ t.webDesc }}</p>
@@ -65,22 +80,16 @@
       </div>
     </div>
 
-    <!-- ================= 面试时长选择弹窗 ================= -->
+    <!-- ================= 面试时长选择弹窗 (沙漏) ================= -->
     <div class="modal-overlay" v-if="showModal" @click.self="showModal = false">
       <div class="modal-card" :class="isDarkMode ? 'modal-dark' : 'modal-light'">
         
-        <!-- 纯 CSS 沙漏动画 -->
         <div class="hourglass-wrapper">
           <div class="hourglass">
-            <!-- 沙漏外框 (玻璃) -->
             <div class="glass-top"></div>
             <div class="glass-bottom"></div>
-            
-            <!-- 上半部沙子 (减少) -->
             <div class="sand-top"></div>
-            <!-- 下半部沙子 (增加) -->
             <div class="sand-bottom"></div>
-            <!-- 中间流沙线 -->
             <div class="sand-stream"></div>
           </div>
         </div>
@@ -88,7 +97,6 @@
         <h2 class="modal-title">{{ t.modalTitle }}</h2>
         <p class="modal-subtitle">{{ t.modalSubtitle }}</p>
 
-        <!-- 时长选项 (5个) -->
         <div class="duration-options">
           <div 
             v-for="time in [5, 10, 15, 20, 25]" 
@@ -102,10 +110,56 @@
           </div>
         </div>
 
-        <!-- 底部操作按钮 -->
         <div class="modal-actions">
           <button class="btn-cancel" @click="showModal = false">{{ t.cancelBtn }}</button>
           <button class="btn-confirm" @click="confirmStart">{{ t.confirmBtn }}</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ================= 登录/注册弹窗 ================= -->
+    <div class="modal-overlay" v-if="showAuthModal" @click.self="showAuthModal = false">
+      <div class="modal-card" :class="isDarkMode ? 'modal-dark' : 'modal-light'">
+        <h2 class="modal-title">{{ authMode === 'login' ? t.loginTitle : t.registerTitle }}</h2>
+        <p class="modal-subtitle">{{ t.authSubtitle }}</p>
+        
+        <div class="auth-form">
+          <input v-model="authForm.username" :placeholder="t.usernamePlaceholder" class="modal-input" />
+          <input v-model="authForm.password" type="password" :placeholder="t.passwordPlaceholder" class="modal-input" @keyup.enter="submitAuth" />
+          <p v-if="authError" class="auth-error">{{ authError }}</p>
+        </div>
+
+        <div class="modal-actions">
+          <button class="btn-cancel" @click="showAuthModal = false">{{ t.cancelBtn }}</button>
+          <button class="btn-confirm" @click="submitAuth">{{ authMode === 'login' ? t.loginBtn : t.registerBtn }}</button>
+        </div>
+        <p class="switch-auth" @click="authMode = authMode === 'login' ? 'register' : 'login'">
+          {{ authMode === 'login' ? t.switchToRegister : t.switchToLogin }}
+        </p>
+      </div>
+    </div>
+
+    <!-- ================= 历史报告弹窗 ================= -->
+    <div class="modal-overlay" v-if="showHistoryModal" @click.self="showHistoryModal = false">
+      <div class="modal-card history-modal" :class="isDarkMode ? 'modal-dark' : 'modal-light'">
+        <h2 class="modal-title">📜 {{ t.historyTitle }}</h2>
+        <p class="modal-subtitle">{{ currentUser?.username }} {{ t.historySubtitle }}</p>
+
+        <div class="history-list" v-if="historyList.length > 0">
+          <div class="history-item" v-for="item in historyList" :key="item.id" @click="viewHistoryReport(item)">
+            <div class="history-info">
+              <span class="history-job">{{ item.job_type === 'java_backend' ? t.javaTitle : t.webTitle }}</span>
+              <span class="history-time">{{ item.created_at }}</span>
+            </div>
+            <div class="history-score">{{ item.total_score }} <small>{{ t.points }}</small></div>
+          </div>
+        </div>
+        <div v-else class="history-empty">
+          {{ t.historyEmpty }}
+        </div>
+
+        <div class="modal-actions" style="margin-top: 20px;">
+          <button class="btn-cancel" style="flex:1" @click="showHistoryModal = false">{{ t.closeBtn }}</button>
         </div>
       </div>
     </div>
@@ -114,17 +168,32 @@
 </template>
 
 <script setup>
-import { ref, computed } from 'vue'
-import { useRouter } from 'vue-router'
+import { ref, computed, onMounted } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import axios from 'axios'
 
+const route = useRoute()
 const router = useRouter()
+const API_BASE = 'http://127.0.0.1:8000'
 
-const isDarkMode = ref(true)
+// ================= 状态控制 =================
+const isDarkMode = ref(route.query.theme !== 'light')
 const isEnglish = ref(localStorage.getItem('app_lang') === 'en')
 
 const showModal = ref(false)
 const selectedJob = ref('')
-const selectedDuration = ref(10) 
+const selectedDuration = ref(10)
+
+// 账号状态
+const currentUser = ref(JSON.parse(localStorage.getItem('current_user') || 'null'))
+const showAuthModal = ref(false)
+const authMode = ref('login') // login | register
+const authForm = ref({ username: '', password: '' })
+const authError = ref('')
+
+// 历史报告状态
+const showHistoryModal = ref(false)
+const historyList = ref([])
 
 const toggleTheme = () => { isDarkMode.value = !isDarkMode.value }
 const toggleLang = () => {
@@ -132,6 +201,7 @@ const toggleLang = () => {
   localStorage.setItem('app_lang', isEnglish.value ? 'en' : 'zh')
 }
 
+// ================= 字典 =================
 const dict = {
   zh: {
     title: '✨ AI 模拟面试平台 ✨',
@@ -142,9 +212,25 @@ const dict = {
     webTitle: 'Web 前端工程师',
     webDesc: '考察 HTML/CSS、JavaScript、Vue/React、浏览器原理等',
     startBtn: '开始面试',
+    modalTitle: '时间沙漏',
     modalSubtitle: '请选择本次面试的总时长',
     cancelBtn: '取消',
-    confirmBtn: '开启面试'
+    confirmBtn: '开启面试',
+    loginTitle: '欢迎回来',
+    registerTitle: '创建新账号',
+    authSubtitle: '登录后即可记录你的面试报告历史',
+    usernamePlaceholder: '请输入用户名',
+    passwordPlaceholder: '请输入密码',
+    loginBtn: '登录',
+    registerBtn: '注册',
+    switchToRegister: '没有账号？点这里去注册',
+    switchToLogin: '已有账号？点这里去登录',
+    needLogin: '请先登录或注册账号再开始面试哦！',
+    historyTitle: '我的面试历史',
+    historySubtitle: '的报告记录',
+    historyEmpty: '还没有历史报告，快去面试一次吧！',
+    points: '分',
+    closeBtn: '关闭'
   },
   en: {
     title: '✨ AI Mock Interview Platform ✨',
@@ -158,13 +244,65 @@ const dict = {
     modalTitle: 'Hourglass',
     modalSubtitle: 'Please select the total duration',
     cancelBtn: 'Cancel',
-    confirmBtn: 'Start Now'
+    confirmBtn: 'Start Now',
+    loginTitle: 'Welcome Back',
+    registerTitle: 'Create Account',
+    authSubtitle: 'Login to save and view your interview report history',
+    usernamePlaceholder: 'Username',
+    passwordPlaceholder: 'Password',
+    loginBtn: 'Login',
+    registerBtn: 'Register',
+    switchToRegister: "Don't have an account? Register",
+    switchToLogin: 'Already have an account? Login',
+    needLogin: 'Please login or register first!',
+    historyTitle: 'My Interview History',
+    historySubtitle: "'s report records",
+    historyEmpty: 'No history reports yet. Go take an interview!',
+    points: 'pts',
+    closeBtn: 'Close'
+  }
+}
+const t = computed(() => isEnglish.value ? dict.en : dict.zh)
+
+// ================= 账号逻辑 =================
+const openAuthModal = (mode) => {
+  authMode.value = mode
+  authError.value = ''
+  authForm.value = { username: '', password: '' }
+  showAuthModal.value = true
+}
+
+const submitAuth = async () => {
+  authError.value = ''
+  if (!authForm.value.username.trim() || !authForm.value.password) {
+    authError.value = isEnglish.value ? 'Please fill all fields' : '请填写用户名和密码'
+    return
+  }
+  try {
+    const url = authMode.value === 'login' ? `${API_BASE}/api/auth/login` : `${API_BASE}/api/auth/register`
+    const res = await axios.post(url, authForm.value)
+    if (res.data.user) {
+      currentUser.value = res.data.user
+      localStorage.setItem('current_user', JSON.stringify(res.data.user))
+      showAuthModal.value = false
+    }
+  } catch (e) {
+    authError.value = e.response?.data?.detail || (isEnglish.value ? 'Operation failed' : '操作失败，请检查账号密码')
   }
 }
 
-const t = computed(() => isEnglish.value ? dict.en : dict.zh)
+const logout = () => {
+  currentUser.value = null
+  localStorage.removeItem('current_user')
+}
 
-const openDurationModal = (jobType) => {
+// ================= 面试与历史逻辑 =================
+const handleSelectJob = (jobType) => {
+  if (!currentUser.value) {
+    alert(t.value.needLogin)
+    openAuthModal('login')
+    return
+  }
   selectedJob.value = jobType
   showModal.value = true
 }
@@ -175,11 +313,33 @@ const confirmStart = () => {
     query: { 
       job: selectedJob.value, 
       lang: isEnglish.value ? 'en' : 'zh',
-      duration: selectedDuration.value, 
-      theme: isDarkMode.value ? 'dark' : 'light' // 新增：把主题也传过去
+      duration: selectedDuration.value,
+      theme: isDarkMode.value ? 'dark' : 'light'
     } 
   })
   showModal.value = false
+}
+
+const openHistoryModal = async () => {
+  if (!currentUser.value) return
+  try {
+    const res = await axios.get(`${API_BASE}/api/reports/${currentUser.value.id}`)
+    historyList.value = res.data.reports || []
+    showHistoryModal.value = true
+  } catch (e) {
+    alert(isEnglish.value ? 'Failed to load history' : '获取历史记录失败，请检查后端是否启动')
+  }
+}
+
+const viewHistoryReport = (item) => {
+  localStorage.setItem('interview_report', JSON.stringify(item.report))
+  router.push({
+    path: '/report',
+    query: {
+      theme: isDarkMode.value ? 'dark' : 'light',
+      lang: isEnglish.value ? 'en' : 'zh'
+    }
+  })
 }
 </script>
 
@@ -189,6 +349,7 @@ const confirmStart = () => {
 .theme-dark { background: radial-gradient(ellipse at bottom, #1B2735 0%, #090A0F 100%); }
 .theme-light { background: linear-gradient(135deg, #FFDEE9 0%, #B5FFFC 100%); }
 
+/* 背景等原有样式保持不变 */
 .path-container { position: absolute; top: 0; left: 0; width: 100%; height: 100%; z-index: 1; pointer-events: none; overflow: hidden; }
 .road { position: absolute; bottom: -20vh; right: -20vw; width: 150vw; height: 120px; background: #FFD166; transform: rotate(-35deg); transform-origin: bottom right; box-shadow: 0 10px 30px rgba(255, 209, 102, 0.4); }
 .road-line { position: absolute; top: 50%; left: 0; width: 100%; height: 6px; background: repeating-linear-gradient(to right, white 0, white 30px, transparent 30px, transparent 60px); transform: translateY(-50%); opacity: 0.9; }
@@ -222,13 +383,15 @@ const confirmStart = () => {
 @keyframes swing { 0% { transform: rotate(-8deg); } 100% { transform: rotate(8deg); } }
 @keyframes twinkle { 0% { opacity: 0.6; transform: scale(0.9); } 100% { opacity: 1; transform: scale(1.1); } }
 
-.top-controls { position: absolute; top: 30px; right: 40px; display: flex; gap: 15px; z-index: 10; }
-.ctrl-btn { padding: 10px 20px; border-radius: 30px; cursor: pointer; font-weight: bold; font-size: 14px; transition: all 0.3s ease; box-shadow: 0 4px 15px rgba(0,0,0,0.1); }
+/* ================= 右上角控制栏 ================= */
+.top-controls { position: absolute; top: 30px; right: 40px; display: flex; gap: 12px; z-index: 10; flex-wrap: wrap; justify-content: flex-end; }
+.ctrl-btn { padding: 10px 18px; border-radius: 30px; cursor: pointer; font-weight: bold; font-size: 14px; transition: all 0.3s ease; box-shadow: 0 4px 15px rgba(0,0,0,0.1); }
 .theme-dark .ctrl-btn { background: rgba(255, 255, 255, 0.1); color: #fff; border: 1px solid rgba(255, 255, 255, 0.2); }
 .theme-dark .ctrl-btn:hover { background: rgba(255, 255, 255, 0.2); box-shadow: 0 0 15px rgba(255, 255, 255, 0.3); }
 .theme-light .ctrl-btn { background: white; color: #FF6B6B; border: none; }
 .theme-light .ctrl-btn:hover { background: #FF6B6B; color: white; box-shadow: 0 4px 15px rgba(255, 107, 107, 0.4); }
 
+/* ================= 内容层与卡片 ================= */
 .content-box { position: relative; z-index: 3; text-align: center; display: flex; flex-direction: column; align-items: center; }
 .main-title { font-size: 48px; font-weight: 900; margin-bottom: 10px; transition: color 0.5s ease; }
 .theme-dark .main-title { background: linear-gradient(45deg, #00f2fe, #4facfe, #ff0844); -webkit-background-clip: text; -webkit-text-fill-color: transparent; text-shadow: 0 0 20px rgba(79, 172, 254, 0.4); }
@@ -267,7 +430,7 @@ const confirmStart = () => {
 .theme-light .card-java:hover .btn-arrow { background: #FFD166; color: white; }
 .theme-light .card-web:hover .btn-arrow { background: #4ECDC4; color: white; }
 
-/* ================= 弹窗样式 ================= */
+/* ================= 弹窗与沙漏样式 ================= */
 .modal-overlay { position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; background: rgba(0, 0, 0, 0.4); backdrop-filter: blur(5px); display: flex; justify-content: center; align-items: center; z-index: 100; }
 .modal-card { width: 400px; padding: 30px; border-radius: 28px; text-align: center; position: relative; animation: modal-pop 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275); }
 @keyframes modal-pop { 0% { transform: scale(0.8); opacity: 0; } 100% { transform: scale(1); opacity: 1; } }
@@ -280,124 +443,28 @@ const confirmStart = () => {
 .modal-dark .duration-btn { background: rgba(255, 255, 255, 0.05); border: 2px solid transparent; color: #ccc; }
 .modal-dark .duration-btn.active { border-color: #00f2fe; background: rgba(0, 242, 254, 0.1); color: #00f2fe; text-shadow: 0 0 10px rgba(0, 242, 254, 0.5); }
 
-/* ================= 沙漏动画核心 ================= */
-.hourglass-wrapper {
-  width: 100%;
-  display: flex;
-  justify-content: center;
-  margin-bottom: 15px;
-}
-
-.hourglass {
-  width: 50px;
-  height: 90px;
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-}
-
-/* 沙漏玻璃外壳 */
-.glass-top, .glass-bottom {
-  width: 100%;
-  height: 40px;
-  border: 2px solid rgba(150, 150, 150, 0.4);
-  background: rgba(255, 255, 255, 0.1);
-  position: relative;
-  overflow: hidden;
-}
-/* 上宽下窄 */
-.glass-top {
-  clip-path: polygon(0 0, 100% 0, 75% 100%, 25% 100%);
-  border-radius: 6px 6px 0 0;
-}
-/* 上窄下宽 */
-.glass-bottom {
-  clip-path: polygon(25% 0, 75% 0, 100% 100%, 0 100%);
-  border-radius: 0 0 6px 6px;
-}
-
-/* 沙子基础样式 */
-.sand-top, .sand-bottom {
-  position: absolute;
-  left: 0;
-  width: 100%;
-}
-/* 沙漏上半部：沙子逐渐变少 */
-.sand-top {
-  bottom: 0;
-  background: #FFD166; /* 白天金黄色的沙 */
-  animation: sand-drop 4s infinite linear;
-}
-/* 沙漏下半部：沙子逐渐变多 */
-.sand-bottom {
-  bottom: 0;
-  height: 0%;
-  background: #FFD166;
-  animation: sand-fill 4s infinite linear;
-}
-
-/* 中间流沙 */
-.sand-stream {
-  position: absolute;
-  top: 40px; /* 从上半部底端开始 */
-  left: 50%;
-  transform: translateX(-50%);
-  width: 2px;
-  height: 10px;
-  background: #FFD166;
-  animation: sand-flow 4s infinite linear;
-  box-shadow: 0 0 4px #FFD166;
-}
-
-/* 暗黑主题沙漏颜色 */
-.modal-dark .sand-top { background: #00f2fe; box-shadow: 0 0 10px #00f2fe; }
-.modal-dark .sand-bottom { background: #00f2fe; box-shadow: 0 0 10px #00f2fe; }
-.modal-dark .sand-stream { background: #00f2fe; box-shadow: 0 0 8px #00f2fe; }
+.hourglass-wrapper { width: 100%; display: flex; justify-content: center; margin-bottom: 15px; }
+.hourglass { width: 50px; height: 90px; position: relative; display: flex; flex-direction: column; justify-content: space-between; }
+.glass-top, .glass-bottom { width: 100%; height: 40px; border: 2px solid rgba(150, 150, 150, 0.4); background: rgba(255, 255, 255, 0.1); position: relative; overflow: hidden; }
+.glass-top { clip-path: polygon(0 0, 100% 0, 75% 100%, 25% 100%); border-radius: 6px 6px 0 0; }
+.glass-bottom { clip-path: polygon(25% 0, 75% 0, 100% 100%, 0 100%); border-radius: 0 0 6px 6px; }
+.sand-top, .sand-bottom { position: absolute; left: 0; width: 100%; background: #FFD166; }
+.sand-top { bottom: 0; animation: sand-drop 4s infinite linear; }
+.sand-bottom { bottom: 0; height: 0%; animation: sand-fill 4s infinite linear; }
+.sand-stream { position: absolute; top: 40px; left: 50%; transform: translateX(-50%); width: 2px; height: 10px; background: #FFD166; animation: sand-flow 4s infinite linear; box-shadow: 0 0 4px #FFD166; }
+.modal-dark .sand-top, .modal-dark .sand-bottom, .modal-dark .sand-stream { background: #00f2fe; box-shadow: 0 0 10px #00f2fe; }
 .modal-dark .glass-top, .modal-dark .glass-bottom { border-color: rgba(0, 242, 254, 0.4); }
-
-/* 沙子流动关键帧 */
-@keyframes sand-drop {
-  0% { height: 100%; }
-  100% { height: 0%; }
-}
-@keyframes sand-fill {
-  0% { height: 0%; }
-  100% { height: 100%; }
-}
-@keyframes sand-flow {
-  /* 流沙线条在 0-80% 时间内存在，末尾消失 */
-  0% { height: 10px; opacity: 1; }
-  85% { height: 10px; opacity: 1; }
-  100% { height: 0px; opacity: 0; }
-}
+@keyframes sand-drop { 0% { height: 100%; } 100% { height: 0%; } }
+@keyframes sand-fill { 0% { height: 0%; } 100% { height: 100%; } }
+@keyframes sand-flow { 0% { height: 10px; opacity: 1; } 85% { height: 10px; opacity: 1; } 100% { height: 0px; opacity: 0; } }
 
 .modal-title { font-size: 22px; margin: 0 0 5px; font-weight: bold; }
 .modal-subtitle { font-size: 14px; margin-bottom: 25px; }
-
-/* ================= 时长按钮 (5个) ================= */
-.duration-options {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  margin-bottom: 30px;
-  justify-content: center;
-}
-.duration-btn {
-  width: calc(33.33% - 10px);
-  padding: 12px 0;
-  border-radius: 16px;
-  cursor: pointer;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  transition: all 0.2s;
-}
+.duration-options { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 30px; justify-content: center; }
+.duration-btn { width: calc(33.33% - 10px); padding: 12px 0; border-radius: 16px; cursor: pointer; display: flex; flex-direction: column; align-items: center; transition: all 0.2s; }
 .duration-btn:hover { transform: translateY(-2px); }
 .time-num { font-size: 24px; font-weight: 900; line-height: 1; }
 .time-unit { font-size: 12px; font-weight: bold; margin-top: 5px; }
-
-/* ================= 底部操作按钮 ================= */
 .modal-actions { display: flex; gap: 15px; }
 .modal-actions button { flex: 1; padding: 14px; border-radius: 30px; border: none; font-size: 15px; font-weight: bold; cursor: pointer; transition: all 0.2s; }
 .btn-cancel { background: #f0f0f0; color: #666; }
@@ -405,5 +472,32 @@ const confirmStart = () => {
 .btn-confirm { background: #FF6B6B; color: white; }
 .modal-dark .btn-confirm { background: #00f2fe; color: #000; }
 .btn-confirm:hover { transform: scale(1.02); box-shadow: 0 4px 15px rgba(255, 107, 107, 0.4); }
-.modal-dark .btn-confirm:hover { box-shadow: 0 0 15px #00f2fe; }
+
+/* ================= 账号表单与历史列表样式 ================= */
+.auth-form { display: flex; flex-direction: column; gap: 15px; margin-bottom: 25px; }
+.modal-input { padding: 14px 18px; border-radius: 14px; border: 1px solid transparent; outline: none; font-size: 15px; text-align: center; }
+.modal-light .modal-input { background: #f4f7f6; color: #333; border-color: #e0e0e0; }
+.modal-light .modal-input:focus { border-color: #FFD166; background: #fff; }
+.modal-dark .modal-input { background: rgba(255, 255, 255, 0.08); color: #fff; border-color: rgba(255, 255, 255, 0.15); }
+.modal-dark .modal-input:focus { border-color: #00f2fe; box-shadow: 0 0 10px rgba(0, 242, 254, 0.2); }
+.auth-error { color: #ff4d4f; font-size: 13px; margin: 0; }
+.switch-auth { margin-top: 15px; font-size: 13px; cursor: pointer; text-decoration: underline; opacity: 0.8; }
+.modal-light .switch-auth { color: #666; }
+.modal-dark .switch-auth { color: #a0aab5; }
+
+.history-modal { width: 460px; max-height: 80vh; display: flex; flex-direction: column; }
+.history-list { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; max-height: 45vh; padding-right: 5px; }
+.history-item { display: flex; justify-content: space-between; align-items: center; padding: 14px 18px; border-radius: 14px; cursor: pointer; transition: all 0.2s; text-align: left; }
+.modal-light .history-item { background: #f4f7f6; color: #333; }
+.modal-light .history-item:hover { background: #FFF5B8; transform: translateX(4px); }
+.modal-dark .history-item { background: rgba(255, 255, 255, 0.05); color: #fff; border: 1px solid rgba(255,255,255,0.08); }
+.modal-dark .history-item:hover { background: rgba(0, 242, 254, 0.1); border-color: #00f2fe; transform: translateX(4px); }
+.history-info { display: flex; flex-direction: column; gap: 4px; }
+.history-job { font-weight: bold; font-size: 15px; }
+.history-time { font-size: 12px; opacity: 0.65; }
+.history-score { font-size: 24px; font-weight: 900; }
+.modal-light .history-score { color: #409EFF; }
+.modal-dark .history-score { color: #00f2fe; text-shadow: 0 0 10px rgba(0,242,254,0.4); }
+.history-score small { font-size: 12px; font-weight: normal; }
+.history-empty { padding: 30px 0; opacity: 0.7; font-size: 14px; }
 </style>

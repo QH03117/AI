@@ -1,5 +1,5 @@
 <template>
-  <div :class="['page-wrapper', isDarkMode ? 'theme-dark' : 'theme-light']">
+  <div :class="['page-wrapper', isDarkMode ? 'theme-dark' : 'theme-light', isStrict ? 'strict-mode' : '']">
     
     <!-- 1. 星空背景 (暗黑模式) -->
     <div class="stars-container" v-show="isDarkMode"></div>
@@ -17,7 +17,8 @@
         <div class="header-left">
           <h2>🎤 {{ t.interviewTitle }}</h2>
           <div class="status">
-            <span class="status-dot" :class="{ 'warning': timeLeft <= 60 }"></span> {{ t.interviewOnline }}
+            <span class="status-dot" :class="{ 'warning': timeLeft <= 60, 'strict-dot': isStrict }"></span>
+            {{ isStrict ? t.strictInterviewer : t.interviewOnline }}
           </div>
         </div>
         
@@ -33,15 +34,15 @@
       <!-- 聊天区域 -->
       <div class="chat-box" ref="chatBoxRef">
         <div v-for="(msg, idx) in messages" :key="idx" :class="['msg', msg.role]">
-          <div v-if="msg.role === 'ai'" class="avatar ai-avatar">🤖</div>
+          <div v-if="msg.role === 'ai'" class="avatar ai-avatar">{{ isStrict ? '😤' : '🤖' }}</div>
           <div class="bubble">{{ msg.content }}</div>
           <div v-if="msg.role === 'user'" class="avatar user-avatar">🙋‍♂️</div>
         </div>
         
         <!-- AI 正在思考的提示 -->
         <div v-if="isLoading" class="msg ai">
-          <div class="avatar ai-avatar">🤖</div>
-          <div class="bubble loading-bubble">正在思考...</div>
+          <div class="avatar ai-avatar">{{ isStrict ? '😤' : '🤖' }}</div>
+          <div class="bubble loading-bubble">{{ t.thinking }}</div>
         </div>
       </div>
 
@@ -75,6 +76,8 @@ const job = route.query.job || 'java_backend'
 const isEnglish = route.query.lang === 'en'
 const isDarkMode = route.query.theme !== 'light'
 const durationMins = parseInt(route.query.duration) || 10
+// 新增：接收面试官风格
+const isStrict = route.query.style === 'strict'
 
 const messages = ref([])
 const inputText = ref('')
@@ -97,9 +100,11 @@ const dict = {
   zh: {
     interviewTitle: 'AI 智能模拟面试',
     interviewOnline: '面试官在线',
+    strictInterviewer: '严厉面试官在线（高压模式）',
     exit: '退出',
     send: '发送',
     finish: '结束',
+    thinking: '正在思考...',
     inputPlaceholder: '大胆说出你的答案吧...',
     confirmExit: '确定要退出当前面试吗？未完成的记录将不会生成报告。',
     timeUp: '面试时间到！正在为你生成报告...',
@@ -109,9 +114,11 @@ const dict = {
   en: {
     interviewTitle: 'AI Mock Interview',
     interviewOnline: 'Interviewer Online',
+    strictInterviewer: 'Strict Interviewer Online',
     exit: 'Exit',
     send: 'Send',
     finish: 'Finish',
+    thinking: 'Thinking...',
     inputPlaceholder: 'Type your answer here...',
     confirmExit: 'Are you sure you want to exit? The report will not be generated.',
     timeUp: 'Time is up! Generating your report...',
@@ -131,7 +138,11 @@ const scrollToBottom = async () => {
 onMounted(async () => {
   startTimer()
   try {
-    const res = await axios.post(`${API_BASE}/api/interview/start`, { job_type: job })
+    // 新增：把 style 传给后端，决定大模型 Prompt 严厉还是正常
+    const res = await axios.post(`${API_BASE}/api/interview/start`, { 
+      job_type: job,
+      style: isStrict ? 'strict' : 'normal'
+    })
     sessionId.value = res.data.session_id
     messages.value.push({ role: 'ai', content: res.data.message })
     scrollToBottom()
@@ -200,10 +211,21 @@ const finish = async (isTimeOut = false) => {
 
   isLoading.value = true
   try {
-    const res = await axios.post(`${API_BASE}/api/interview/report?session_id=${sessionId.value}`)
+    const user = JSON.parse(localStorage.getItem('current_user') || 'null')
+    const userIdParam = user ? `&user_id=${user.id}` : ''
+    
+    const res = await axios.post(
+      `${API_BASE}/api/interview/report?session_id=${sessionId.value}&job_type=${job}${userIdParam}`
+    )
     localStorage.setItem('interview_report', JSON.stringify(res.data.report))
     setTimeout(() => {
-      router.push({ path: '/report', query: { theme: isDarkMode ? 'dark' : 'light', lang: isEnglish ? 'en' : 'zh' } })
+      router.push({ 
+        path: '/report', 
+        query: { 
+          theme: isDarkMode ? 'dark' : 'light', 
+          lang: isEnglish ? 'en' : 'zh' 
+        } 
+      })
     }, 1500)
   } catch(e) {
     alert(t.value.reportFail)
@@ -228,6 +250,11 @@ const exitInterview = () => {
 .theme-dark { background: radial-gradient(ellipse at bottom, #1B2735 0%, #090A0F 100%); }
 .theme-light { background: linear-gradient(135deg, #FFDEE9 0%, #B5FFFC 100%); }
 
+/* 严厉模式背景微调：暗黑下泛红压迫感 */
+.theme-dark.strict-mode {
+  background: radial-gradient(ellipse at bottom, #2a1018 0%, #090A0F 100%);
+}
+
 .stars-container { position: absolute; top: 0; left: 0; width: 100vw; height: 100vh; overflow: hidden; z-index: 0; pointer-events: none; }
 .stars-container::before, .stars-container::after { content: ""; position: absolute; top: 0; left: 0; width: 100vw; height: 200vh; background-image: radial-gradient(2px 2px at 20px 30px, #eee, rgba(0,0,0,0)), radial-gradient(2px 2px at 40px 70px, #fff, rgba(0,0,0,0)), radial-gradient(2px 2px at 50px 160px, #ddd, rgba(0,0,0,0)), radial-gradient(2px 2px at 90px 40px, #fff, rgba(0,0,0,0)), radial-gradient(2px 2px at 130px 80px, #fff, rgba(0,0,0,0)), radial-gradient(2px 2px at 160px 120px, #ddd, rgba(0,0,0,0)); background-repeat: repeat; background-size: 250px 250px; animation: stars-animation 120s linear infinite; opacity: 0.8; }
 .stars-container::after { background-size: 400px 400px; animation: stars-animation 180s linear infinite; opacity: 0.5; }
@@ -243,7 +270,10 @@ const exitInterview = () => {
   border-radius: 24px; display: flex; flex-direction: column; overflow: hidden; transition: all 0.5s ease;
 }
 .theme-dark .chat-card { background: rgba(255, 255, 255, 0.05); backdrop-filter: blur(15px); -webkit-backdrop-filter: blur(15px); border: 1px solid rgba(0, 242, 254, 0.2); box-shadow: 0 15px 50px rgba(0, 0, 0, 0.6), 0 0 20px rgba(0, 242, 254, 0.1); }
+.theme-dark.strict-mode .chat-card { border-color: rgba(255, 8, 68, 0.45); box-shadow: 0 15px 50px rgba(0, 0, 0, 0.7), 0 0 25px rgba(255, 8, 68, 0.25); }
+
 .theme-light .chat-card { background: rgba(255, 255, 255, 0.85); box-shadow: 0 15px 50px rgba(0, 0, 0, 0.1), 0 0 0 4px rgba(255, 209, 102, 0.3); }
+.theme-light.strict-mode .chat-card { box-shadow: 0 15px 50px rgba(0, 0, 0, 0.1), 0 0 0 4px rgba(255, 77, 79, 0.5); }
 
 .header { padding: 18px 25px; display: flex; justify-content: space-between; align-items: center; flex-shrink: 0; }
 .theme-dark .header { background: rgba(0, 0, 0, 0.3); border-bottom: 1px solid rgba(255, 255, 255, 0.05); }
@@ -252,6 +282,7 @@ const exitInterview = () => {
 .header-left { display: flex; align-items: center; gap: 20px; }
 .header h2 { margin: 0; font-size: 18px; }
 .theme-dark .header h2 { color: #00f2fe; text-shadow: 0 0 10px rgba(0, 242, 254, 0.4); }
+.theme-dark.strict-mode .header h2 { color: #ff4d6d; text-shadow: 0 0 10px rgba(255, 8, 68, 0.5); }
 .theme-light .header h2 { color: #FF6B6B; }
 
 .status { display: flex; align-items: center; font-size: 13px; }
@@ -260,6 +291,7 @@ const exitInterview = () => {
 .status-dot { width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; }
 .theme-dark .status-dot { background-color: #00f2fe; box-shadow: 0 0 8px #00f2fe; }
 .theme-light .status-dot { background-color: #4ECDC4; box-shadow: 0 0 8px #4ECDC4; }
+.status-dot.strict-dot { background-color: #ff0844 !important; box-shadow: 0 0 8px #ff0844 !important; }
 
 .timer { font-size: 18px; font-weight: bold; font-family: monospace; padding: 5px 15px; border-radius: 20px; transition: all 0.3s; }
 .theme-dark .timer { background: rgba(0, 242, 254, 0.1); color: #00f2fe; border: 1px solid rgba(0, 242, 254, 0.3); }
@@ -282,7 +314,6 @@ const exitInterview = () => {
 
 .msg { display: flex; align-items: flex-end; gap: 10px; max-width: 85%; }
 .ai { align-self: flex-start; }
-/* 修复处：去掉 flex-direction: row-reverse，让气泡在左、头像在右 */
 .user { align-self: flex-end; }
 
 .bubble { padding: 12px 18px; border-radius: 20px; font-size: 15px; line-height: 1.5; word-wrap: break-word; }
@@ -290,7 +321,9 @@ const exitInterview = () => {
 .theme-light .bubble { box-shadow: 0 4px 10px rgba(0,0,0,0.04); }
 
 .theme-dark .ai .bubble { background: rgba(0, 242, 254, 0.1); color: #e0e0e0; border: 1px solid rgba(0, 242, 254, 0.3); border-bottom-left-radius: 4px; }
+.theme-dark.strict-mode .ai .bubble { background: rgba(255, 8, 68, 0.12); color: #ffe0e6; border-color: rgba(255, 8, 68, 0.45); }
 .theme-light .ai .bubble { background: #FFF5B8; color: #333; border-bottom-left-radius: 4px; border: 1px solid #FFD166; }
+.theme-light.strict-mode .ai .bubble { background: #ffe4e6; border-color: #ff4d4f; }
 
 .theme-dark .user .bubble { background: rgba(255, 8, 68, 0.15); color: #ffffff; border: 1px solid rgba(255, 8, 68, 0.4); border-bottom-right-radius: 4px; }
 .theme-light .user .bubble { background: #A8E6CF; color: #2D3436; border-bottom-right-radius: 4px; border: 1px solid #4ECDC4; }
@@ -308,6 +341,7 @@ const exitInterview = () => {
 .input-area input { flex: 1; padding: 12px 18px; border-radius: 30px; font-size: 14px; outline: none; transition: all 0.3s; }
 .theme-dark .input-area input { background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.1); color: #fff; }
 .theme-dark .input-area input:focus { border-color: #00f2fe; box-shadow: 0 0 10px rgba(0, 242, 254, 0.2); }
+.theme-dark.strict-mode .input-area input:focus { border-color: #ff0844; box-shadow: 0 0 10px rgba(255, 8, 68, 0.3); }
 .theme-light .input-area input { background: #f4f7f6; border: 1px solid transparent; color: #333; }
 .theme-light .input-area input:focus { background: white; border-color: #FFD166; box-shadow: 0 0 10px rgba(255, 209, 102, 0.2); }
 
