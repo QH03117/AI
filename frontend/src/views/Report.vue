@@ -83,17 +83,92 @@ const initChart = () => {
 </script>
 
 <style scoped>
-.report-container { padding: 40px; max-width: 900px; margin: 0 auto; background: white; min-height: 100vh; }
-h1 { text-align: center; color: #333; }
-.score-header { display: flex; justify-content: space-around; align-items: center; margin: 40px 0; }
-.total-score { text-align: center; }
-.num { font-size: 80px; font-weight: bold; color: #409EFF; display: block; }
-.details { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
-.section { background: #f9f9f9; padding: 20px; border-radius: 8px; }
-.section h3 { margin-top: 0; }
+.report-container {
+  padding: 40px;
+  max-width: 1000px;
+  margin: 20px auto;
+  background: white;
+  border-radius: 16px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.08);
+}
+h1 {
+  text-align: center;
+  color: #2c3e50;
+  font-size: 32px;
+  margin-bottom: 40px;
+}
+.score-header {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 80px;
+  margin-bottom: 40px;
+  background: #f8fafc;
+  border-radius: 16px;
+  padding: 40px;
+}
+.total-score {
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.num {
+  font-size: 100px;
+  font-weight: 800;
+  background: linear-gradient(135deg, #409EFF, #0056b3);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  line-height: 1;
+}
+.total-score span:last-child {
+  font-size: 20px;
+  color: #606266;
+  margin-top: 10px;
+}
+.details {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 24px;
+}
+.section {
+  background: white;
+  padding: 24px;
+  border-radius: 12px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.04);
+  border: 1px solid #ebeef5;
+}
+.section h3 {
+  margin-top: 0;
+  margin-bottom: 16px;
+  font-size: 18px;
+  display: flex;
+  align-items: center;
+}
 .highlight { border-top: 4px solid #67C23A; }
 .weakness { border-top: 4px solid #F56C6C; }
 .suggestion { border-top: 4px solid #E6A23C; grid-column: span 2; }
-ul { padding-left: 20px; line-height: 1.8; }
-.back-btn { display: block; margin: 40px auto; padding: 10px 30px; background: #409EFF; color: white; border: none; border-radius: 4px; cursor: pointer; }
+ul {
+  padding-left: 20px;
+  line-height: 2;
+  color: #555;
+  margin: 0;
+}
+.back-btn {
+  display: block;
+  margin: 50px auto 0;
+  padding: 12px 40px;
+  background: #409EFF;
+  color: white;
+  border: none;
+  border-radius: 30px;
+  font-size: 16px;
+  cursor: pointer;
+  transition: all 0.3s;
+  box-shadow: 0 4px 15px rgba(64, 158, 255, 0.4);
+}
+.back-btn:hover {
+  background: #66b1ff;
+  transform: translateY(-2px);
+}
 </style>

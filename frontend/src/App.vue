@@ -1,16 +1,14 @@
 <template>
-  <div id="app-container">
-    <router-view></router-view>
-  </div>
+  <router-view></router-view>
 </template>
 
 <style>
-body {
+/* 彻底干掉 body 和 html 的外边距，去掉意外滚动条 */
+body, html {
   margin: 0;
-  background-color: #f4f7f6;
-  font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif;
-}
-#app-container {
-  min-height: 100vh;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
 }
 </style>
