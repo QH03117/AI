@@ -53,16 +53,21 @@ knowledge_base/
 
 ```json
 {
-  "job_code": "java_backend",
-  "job_name": "Java 后端开发工程师",
-  "questions": [
+  "jobs": [
     {
-      "id": "jb-tech-01",
-      "category": "technical",
-      "difficulty": "初级",
-      "question": "题目",
-      "points": "考点",
-      "reference": "参考答案要点"
+      "job_code": "java_backend",
+      "job_name": "Java 后端开发工程师",
+      "description": "岗位说明",
+      "questions": [
+        {
+          "id": "jb-tech-01",
+          "category": "technical",
+          "difficulty": "初级",
+          "question": "题目",
+          "points": "考点",
+          "reference": "参考答案要点"
+        }
+      ]
     }
   ]
 }
