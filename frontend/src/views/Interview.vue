@@ -144,7 +144,7 @@ const sessionId = ref('')
 const isLoading = ref(false)
 const isFinished = ref(false)
 const chatBoxRef = ref(null)
-const API_BASE = 'http://127.0.0.1:8000'
+const API_BASE = ''
 
 const timeLeft = ref(durationMins * 60)
 let timerInterval = null
