@@ -51,7 +51,7 @@ if QUESTION_BANK_PATH.is_file():
 else:
     print(f"[KB] 未找到题库: {QUESTION_BANK_PATH}")
 
-KB_DOCS = {}  # job_code -> [{"source": ..., "text": ...}]
+KB_DOCS = {}
 
 
 def load_kb_docs():
@@ -138,7 +138,6 @@ def get_job_questions(job_code: str):
 def pick_reference_questions(job_code: str, count: int = 4):
     qs = get_job_questions(job_code)
     if not qs:
-        # 兜底问题
         if job_code == "web_frontend":
             return [
                 {"category": "technical", "difficulty": "初级", "question": "什么是闭包？", "points": "作用域链、内存释放"},
@@ -383,17 +382,16 @@ async def chat(request: ChatRequest):
                 pass
             break
 
-    # 结合最近对话 + 当前回答做 RAG 检索
     last_ai_q = ""
     for m in reversed(history[:-1]):
         if m["role"] == "assistant":
             last_ai_q = m["content"]
             break
+
     query_for_kb = f"{last_ai_q}\n{request.user_text}"
     kb_hits = retrieve_kb(job_type, query_for_kb, top_k=3, max_chars=1200)
     kb_context = "\n\n".join(f"[{h['source']}]\n{h['text']}" for h in kb_hits)
 
-    # 组装给 LLM 的消息，避免把 system_meta 传进去
     llm_messages = []
     kb_injected = False
     for m in history:
@@ -407,10 +405,7 @@ async def chat(request: ChatRequest):
             llm_messages.append({"role": m["role"], "content": m["content"]})
 
     if kb_context and not kb_injected:
-        llm_messages.insert(0, {
-            "role": "system",
-            "content": f"【知识库参考】\n{kb_context}"
-        })
+        llm_messages.insert(0, {"role": "system", "content": f"【知识库参考】\n{kb_context}"})
 
     try:
         try:
