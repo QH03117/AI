@@ -1,18 +1,13 @@
 <template>
   <div :class="['page-wrapper', isDarkMode ? 'theme-dark' : 'theme-light', isStrict ? 'strict-mode' : '']">
 
-    <!-- 1. 星空背景 (暗黑模式) -->
     <div class="stars-container" v-show="isDarkMode"></div>
 
-    <!-- 2. 多巴胺背景 (明亮模式) -->
     <div class="light-bg" v-show="!isDarkMode">
       <div class="road-light"><div class="road-line-light"></div></div>
     </div>
 
-    <!-- 3. 聊天卡片主体 -->
     <div class="chat-card">
-
-      <!-- 顶部状态栏 -->
       <div class="header">
         <div class="header-left">
           <h2>🎤 {{ t.interviewTitle }}</h2>
@@ -41,7 +36,6 @@
         </div>
       </div>
 
-      <!-- 聊天区域 -->
       <div class="chat-box" ref="chatBoxRef" @scroll="onChatScroll">
         <div v-for="(msg, idx) in messages" :key="idx" :class="['msg', msg.role]">
           <div v-if="msg.role === 'ai'" class="avatar ai-avatar">{{ isStrict ? '😤' : '🤖' }}</div>
@@ -62,13 +56,11 @@
         </div>
       </div>
 
-      <!-- 悬浮回顶/回底 -->
       <div class="float-btns">
         <button v-show="showTopBtn" class="float-btn" :title="t.backToTop" @click="scrollToTop">⬆️</button>
         <button v-show="showBottomBtn" class="float-btn" :title="t.backToBottom" @click="scrollToBottom">⬇️</button>
       </div>
 
-      <!-- 底部输入区 -->
       <div class="input-area">
         <input
           v-model="inputText"
@@ -88,10 +80,8 @@
         </button>
         <button class="finish-btn" @click="() => finish(false)"> {{ t.finish }} </button>
       </div>
-
     </div>
 
-    <!-- 历史会话侧边栏 -->
     <div class="sidebar-mask" v-if="showSidebar" @click="showSidebar = false"></div>
     <aside class="sidebar" :class="{ open: showSidebar }">
       <div class="sidebar-head">
@@ -127,6 +117,9 @@ const job = route.query.job || 'java_backend'
 const isEnglish = route.query.lang === 'en'
 const isDarkMode = route.query.theme !== 'light'
 const durationMins = parseInt(route.query.duration) || 10
+const questionCount = parseInt(route.query.qcount) || 5
+const resumeId = route.query.resume_id || ''
+const resumeText = localStorage.getItem('interview_resume_text') || ''
 const isStrict = route.query.style === 'strict'
 
 const messages = ref([])
@@ -214,7 +207,7 @@ const dict = {
     delete: 'Delete this chat'
   }
 }
-const t = computed(() => isEnglish ? dict.en : dict.zh)
+const t = computed(() => (isEnglish ? dict.en : dict.zh))
 
 const scrollToBottom = async () => {
   await nextTick()
@@ -232,7 +225,7 @@ const onChatScroll = () => {
   showBottomBtn.value = el.scrollHeight - el.scrollTop - el.clientHeight > 200
 }
 
-// ---------- TTS ----------
+// TTS
 let cachedVoices = []
 const refreshVoices = () => {
   if (ttsSupported) cachedVoices = window.speechSynthesis.getVoices()
@@ -262,7 +255,7 @@ const speak = (text) => {
   window.speechSynthesis.cancel()
   const utter = new SpeechSynthesisUtterance(text)
   utter.lang = isEnglish ? 'en-US' : 'zh-CN'
-  utter.rate = 1
+  utter.rate = 1.05
   utter.pitch = 1
   const voice = pickVoice()
   if (voice) utter.voice = voice
@@ -290,7 +283,7 @@ const toggleVoice = () => {
   if (!voicesOn.value) stopSpeak()
 }
 
-// ---------- ASR ----------
+// ASR
 const toggleRecognition = () => {
   if (!recognitionSupported) return
   if (recording.value) {
@@ -326,26 +319,28 @@ const toggleRecognition = () => {
   recording.value = true
 }
 
-// ---------- 打字机 ----------
+// 加速打字机：每帧多字，总时长约 0.6~0.9s
 const typewrite = (fullText, msgIndex) => {
   return new Promise((resolve) => {
     let i = 0
     messages.value[msgIndex].content = ''
     if (typeTimer) clearInterval(typeTimer)
+    const step = Math.max(1, Math.ceil((fullText || '').length / 35))
     typeTimer = setInterval(() => {
-      i++
+      i += step
       messages.value[msgIndex].content = fullText.slice(0, i)
       scrollToBottom()
       if (i >= fullText.length) {
         clearInterval(typeTimer)
         typeTimer = null
+        messages.value[msgIndex].content = fullText
         resolve()
       }
-    }, 120)
+    }, 20)
   })
 }
 
-// ---------- 本地历史 ----------
+// 本地历史
 const loadHistory = () => {
   try {
     historyList.value = JSON.parse(localStorage.getItem(HISTORY_KEY) || '[]')
@@ -405,12 +400,15 @@ const deleteConversation = (sid) => {
   }
 }
 
-// ---------- 会话初始化 / 新建 ----------
+// 初始化
 const initInterview = async () => {
   const res = await axios.post(`${API_BASE}/api/interview/start`, {
     job_type: job,
     style: isStrict ? 'strict' : 'normal',
-    lang: isEnglish ? 'en' : 'zh' // 融合知识库后必须带 lang
+    lang: isEnglish ? 'en' : 'zh',
+    question_count: questionCount,
+    resume_id: resumeId,
+    resume_text: resumeText
   })
   sessionId.value = res.data.session_id
   messages.value.push({ role: 'ai', content: res.data.message })
@@ -525,7 +523,7 @@ const finish = async (isTimeOut = false) => {
           lang: isEnglish ? 'en' : 'zh'
         }
       })
-    }, 1500)
+    }, 1200)
   } catch (e) {
     alert(t.value.reportFail)
     isFinished.value = false

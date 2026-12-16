@@ -29,8 +29,9 @@
     </div>
 
     <div class="top-controls">
+      <!-- 明显展示面试官风格切换 -->
       <button class="ctrl-btn style-btn" :class="{ 'strict-active': isStrictMode }" @click="toggleStyle">
-        {{ isStrictMode ? (isEnglish ? '😤 Strict' : '😤 严厉模式') : (isEnglish ? '🙂 Normal' : '🙂 正常模式') }}
+        {{ isStrictMode ? (isEnglish ? '😤 Strict Mode' : '😤 严厉模式') : (isEnglish ? '🙂 Normal Mode' : '🙂 正常模式') }}
       </button>
 
       <template v-if="currentUser">
@@ -76,9 +77,9 @@
       </div>
     </div>
 
-    <!-- 时长选择弹窗 -->
+    <!-- 面试配置弹窗：时长 + 题量 + 简历 -->
     <div class="modal-overlay" v-if="showModal" @click.self="showModal = false">
-      <div class="modal-card" :class="isDarkMode ? 'modal-dark' : 'modal-light'">
+      <div class="modal-card config-modal" :class="isDarkMode ? 'modal-dark' : 'modal-light'">
         <div class="hourglass-wrapper">
           <div class="hourglass">
             <div class="glass-top"></div>
@@ -92,6 +93,8 @@
         <h2 class="modal-title">{{ t.modalTitle }}</h2>
         <p class="modal-subtitle">{{ isStrictMode ? t.strictTip : t.modalSubtitle }}</p>
 
+        <!-- 时长 -->
+        <div class="config-label">{{ t.durationLabel }}</div>
         <div class="duration-options">
           <div
             v-for="time in [5, 10, 15, 20, 25]"
@@ -103,6 +106,44 @@
             <span class="time-num">{{ time }}</span>
             <span class="time-unit">min</span>
           </div>
+        </div>
+
+        <!-- 题量 -->
+        <div class="config-label">{{ t.questionCountLabel }}</div>
+        <div class="duration-options">
+          <div
+            v-for="cnt in [3, 5, 8, 10]"
+            :key="cnt"
+            class="duration-btn"
+            :class="{ active: selectedQuestionCount === cnt }"
+            @click="selectedQuestionCount = cnt"
+          >
+            <span class="time-num">{{ cnt }}</span>
+            <span class="time-unit">{{ t.questionsUnit }}</span>
+          </div>
+        </div>
+
+        <!-- 简历上传 -->
+        <div class="config-label">{{ t.resumeLabel }}</div>
+        <div class="resume-box">
+          <input
+            type="file"
+            accept=".txt,.md,.pdf,.docx"
+            class="file-input"
+            @change="onResumeFileChange"
+          />
+          <div v-if="resumeUploading" class="resume-status">{{ t.resumeParsing }}</div>
+          <div v-else-if="resumeId" class="resume-status ok">
+            ✅ {{ resumeFileName }}（{{ t.resumeReady }}）
+          </div>
+          <div v-else-if="resumeError" class="resume-status err">{{ resumeError }}</div>
+
+          <textarea
+            v-model="resumePasteText"
+            class="resume-textarea"
+            :placeholder="t.resumePastePlaceholder"
+            rows="3"
+          ></textarea>
         </div>
 
         <div class="modal-actions">
@@ -185,6 +226,14 @@ const isStrictMode = ref(localStorage.getItem('interview_style') === 'strict')
 const showModal = ref(false)
 const selectedJob = ref('')
 const selectedDuration = ref(10)
+const selectedQuestionCount = ref(5)
+
+// 简历状态
+const resumeId = ref('')
+const resumeFileName = ref('')
+const resumePasteText = ref(localStorage.getItem('interview_resume_text') || '')
+const resumeUploading = ref(false)
+const resumeError = ref('')
 
 const currentUser = ref(JSON.parse(localStorage.getItem('current_user') || 'null'))
 const showAuthModal = ref(false)
@@ -225,9 +274,16 @@ const dict = {
     webTitle: 'Web 前端工程师',
     webDesc: '考察 HTML/CSS、JavaScript、Vue/React、浏览器原理等',
     startBtn: '开始面试',
-    modalTitle: '时间沙漏',
-    modalSubtitle: '请选择本次面试的总时长',
+    modalTitle: '面试配置',
+    modalSubtitle: '请选择本次面试的时长、题量，并可上传简历',
     strictTip: '⚠️ 当前为严厉模式：高压追问，请做好准备！',
+    durationLabel: '面试时长',
+    questionCountLabel: '题目数量',
+    questionsUnit: '题',
+    resumeLabel: '上传简历（AI 将结合简历提问）',
+    resumeParsing: '正在解析简历...',
+    resumeReady: '已解析',
+    resumePastePlaceholder: '或在此直接粘贴简历文本（可选）',
     cancelBtn: '取消',
     confirmBtn: '开启面试',
     loginTitle: '欢迎回来',
@@ -255,9 +311,16 @@ const dict = {
     webTitle: 'Web Frontend Engineer',
     webDesc: 'Evaluates HTML/CSS, JavaScript, Vue/React, browser principles, etc.',
     startBtn: 'Start Interview',
-    modalTitle: 'Hourglass',
-    modalSubtitle: 'Please select the total duration',
+    modalTitle: 'Interview Config',
+    modalSubtitle: 'Select duration, question count, and upload your resume',
     strictTip: '⚠️ Strict Mode: High pressure & deep follow-ups!',
+    durationLabel: 'Duration',
+    questionCountLabel: 'Question Count',
+    questionsUnit: 'Qs',
+    resumeLabel: 'Upload Resume (AI will ask based on it)',
+    resumeParsing: 'Parsing resume...',
+    resumeReady: 'parsed',
+    resumePastePlaceholder: 'Or paste resume text here (optional)',
     cancelBtn: 'Cancel',
     confirmBtn: 'Start Now',
     loginTitle: 'Welcome Back',
@@ -324,15 +387,46 @@ const handleSelectJob = (jobType) => {
   showModal.value = true
 }
 
+const onResumeFileChange = async (e) => {
+  const file = e.target.files && e.target.files[0]
+  if (!file) return
+  resumeError.value = ''
+  resumeUploading.value = true
+  try {
+    const form = new FormData()
+    form.append('file', file)
+    const res = await axios.post(`${API_BASE}/api/interview/upload-resume`, form, {
+      headers: { 'Content-Type': 'multipart/form-data' }
+    })
+    resumeId.value = res.data.resume_id
+    resumeFileName.value = file.name
+  } catch (err) {
+    resumeError.value =
+      err.response?.data?.detail || (isEnglish.value ? 'Resume parse failed' : '简历解析失败，可改用 txt 或直接粘贴文本')
+    resumeId.value = ''
+  } finally {
+    resumeUploading.value = false
+  }
+}
+
 const confirmStart = () => {
+  // 如果只粘贴了简历文本，也存一下让面试页带过去
+  if (resumePasteText.value.trim()) {
+    localStorage.setItem('interview_resume_text', resumePasteText.value.trim())
+  } else {
+    localStorage.removeItem('interview_resume_text')
+  }
+
   router.push({
     path: '/interview',
     query: {
       job: selectedJob.value,
       lang: isEnglish.value ? 'en' : 'zh',
       duration: selectedDuration.value,
+      qcount: selectedQuestionCount.value,
       theme: isDarkMode.value ? 'dark' : 'light',
-      style: isStrictMode.value ? 'strict' : 'normal'
+      style: isStrictMode.value ? 'strict' : 'normal',
+      resume_id: resumeId.value || ''
     }
   })
   showModal.value = false
