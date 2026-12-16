@@ -1,21 +1,13 @@
 <template>
   <div :class="['home-wrapper', isDarkMode ? 'theme-dark' : 'theme-light']">
-    
-    <!-- 1. 星空背景 (仅暗黑模式) -->
     <div class="stars-container" v-show="isDarkMode"></div>
-
-    <!-- 2. 星球特效 (仅暗黑模式) -->
     <div class="planets-container" v-show="isDarkMode">
       <div class="planet planet-purple"><div class="ring"></div></div>
       <div class="planet planet-pink"></div>
       <div class="planet planet-dark"></div>
     </div>
-
-    <!-- 3. 多巴胺模式背景：斜向 Offer 之路 -->
     <div class="path-container" v-show="!isDarkMode">
-      <div class="road">
-        <div class="road-line"></div>
-      </div>
+      <div class="road"><div class="road-line"></div></div>
       <div class="offer-letter">
         <div class="envelope-icon">✉️</div>
         <div class="letter-content">
@@ -24,8 +16,6 @@
         </div>
       </div>
     </div>
-
-    <!-- 4. 流苏挂星星 (仅暗黑模式) -->
     <div class="hanging-stars" v-show="isDarkMode">
       <div class="hanging-item item-1"><div class="thread"></div><div class="star-glow">★</div></div>
       <div class="hanging-item item-2"><div class="thread"></div><div class="star-glow">★</div></div>
@@ -33,13 +23,8 @@
       <div class="hanging-item item-4"><div class="thread"></div><div class="star-glow">★</div></div>
     </div>
 
-    <!-- 5. 右上角控制栏 -->
     <div class="top-controls">
-      <!-- 账号相关 -->
       <template v-if="currentUser">
-        <button class="ctrl-btn user-btn" @click="openHistoryModal">
-          📜 {{ isEnglish ? 'History' : '历史报告' }}
-        </button>
         <button class="ctrl-btn" @click="logout">
           👤 {{ currentUser.username }} ({{ isEnglish ? 'Logout' : '退出' }})
         </button>
@@ -49,20 +34,17 @@
           🔑 {{ isEnglish ? 'Login / Register' : '登录 / 注册' }}
         </button>
       </template>
-
-      <button class="ctrl-btn lang-btn" @click="toggleLang">
-        {{ isEnglish ? '中' : 'EN' }}
-      </button>
-      <button class="ctrl-btn theme-btn" @click="toggleTheme">
+      <button class="ctrl-btn" @click="toggleLang">{{ isEnglish ? '中' : 'EN' }}</button>
+      <button class="ctrl-btn" @click="toggleTheme">
         {{ isDarkMode ? (isEnglish ? '☀️ Light' : '☀️ 切换多巴胺风') : (isEnglish ? '🌙 Dark' : '🌙 切换星空风') }}
       </button>
     </div>
 
-    <!-- 6. 内容层 -->
     <div class="content-box">
       <h1 class="main-title">{{ t.title }}</h1>
       <p class="sub-title">{{ isDarkMode ? t.subtitleDark : t.subtitleLight }}</p>
-      
+
+      <!-- 岗位卡片 -->
       <div class="cards-container">
         <div class="role-card card-java" @click="handleSelectJob('java_backend')">
           <div class="icon">☕</div>
@@ -70,7 +52,6 @@
           <p>{{ t.javaDesc }}</p>
           <div class="btn-arrow">{{ t.startBtn }} →</div>
         </div>
-        
         <div class="role-card card-web" @click="handleSelectJob('web_frontend')">
           <div class="icon">🌐</div>
           <h2>{{ t.webTitle }}</h2>
@@ -78,57 +59,100 @@
           <div class="btn-arrow">{{ t.startBtn }} →</div>
         </div>
       </div>
-    </div>
 
-    <!-- ================= 面试时长选择弹窗 (沙漏) ================= -->
-    <div class="modal-overlay" v-if="showModal" @click.self="showModal = false">
-      <div class="modal-card" :class="isDarkMode ? 'modal-dark' : 'modal-light'">
-        
-        <div class="hourglass-wrapper">
-          <div class="hourglass">
-            <div class="glass-top"></div>
-            <div class="glass-bottom"></div>
-            <div class="sand-top"></div>
-            <div class="sand-bottom"></div>
-            <div class="sand-stream"></div>
-          </div>
+      <!-- 下方：简历管理 + 历史报告 -->
+      <div class="cards-container extra-cards">
+        <div class="role-card card-resume" @click="openResumeModal">
+          <div class="icon">📄</div>
+          <h2>{{ t.resumeCardTitle }}</h2>
+          <p>{{ resumeList.length ? t.resumeCount.replace('{n}', resumeList.length) : t.resumeEmptyHint }}</p>
+          <div class="btn-arrow">{{ t.manageResume }} →</div>
         </div>
-
-        <h2 class="modal-title">{{ t.modalTitle }}</h2>
-        <p class="modal-subtitle">{{ t.modalSubtitle }}</p>
-
-        <div class="duration-options">
-          <div 
-            v-for="time in [5, 10, 15, 20, 25]" 
-            :key="time"
-            class="duration-btn" 
-            :class="{ active: selectedDuration === time }" 
-            @click="selectedDuration = time"
-          >
-            <span class="time-num">{{ time }}</span>
-            <span class="time-unit">min</span>
-          </div>
-        </div>
-
-        <div class="modal-actions">
-          <button class="btn-cancel" @click="showModal = false">{{ t.cancelBtn }}</button>
-          <button class="btn-confirm" @click="confirmStart">{{ t.confirmBtn }}</button>
+        <div class="role-card card-history" @click="openHistoryCard">
+          <div class="icon">📜</div>
+          <h2>{{ t.historyTitle }}</h2>
+          <p>{{ t.historyCardDesc }}</p>
+          <div class="btn-arrow">{{ t.viewHistory }} →</div>
         </div>
       </div>
     </div>
 
-    <!-- ================= 登录/注册弹窗 ================= -->
+    <!-- 面试配置弹窗 -->
+    <div class="modal-overlay" v-if="showModal" @click.self="showModal = false">
+      <div class="modal-card config-modal" :class="isDarkMode ? 'modal-dark' : 'modal-light'">
+        <h2 class="modal-title">{{ t.configTitle }}</h2>
+        <p class="modal-subtitle">{{ t.configSubtitle }}</p>
+
+        <div class="config-label">{{ t.modeLabel }}</div>
+        <div class="mode-options">
+          <button class="mode-btn" :class="{ active: selectedMode === 'infinite' }" @click="selectedMode = 'infinite'">
+            ♾️ {{ t.infiniteMode }}
+          </button>
+          <button class="mode-btn" :class="{ active: selectedMode === 'full_mock' }" @click="selectedMode = 'full_mock'">
+            🎯 {{ t.fullMockMode }}
+          </button>
+        </div>
+
+        <div class="config-label">{{ t.styleLabel }}</div>
+        <div class="mode-options">
+          <button class="mode-btn" :class="{ active: selectedStyle === 'normal' }" @click="selectedStyle = 'normal'">
+            🙂 {{ t.normalStyle }}
+          </button>
+          <button class="mode-btn" :class="{ active: selectedStyle === 'strict' }" @click="selectedStyle = 'strict'">
+            😤 {{ t.strictStyle }}
+          </button>
+        </div>
+
+        <div class="config-label">{{ t.selectResumeLabel }}</div>
+        <select v-model="selectedResumeId" class="modal-select">
+          <option value="">{{ t.noResume }}</option>
+          <option v-for="r in resumeList" :key="r.id" :value="r.id">{{ r.filename }}</option>
+        </select>
+
+        <div class="modal-actions">
+          <button class="btn-cancel" @click="showModal = false">{{ t.cancelBtn }}</button>
+          <button class="btn-confirm" @click="confirmStart">{{ t.confirmStart }}</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 简历管理弹窗 -->
+    <div class="modal-overlay" v-if="showResumeModal" @click.self="showResumeModal = false">
+      <div class="modal-card resume-modal" :class="isDarkMode ? 'modal-dark' : 'modal-light'">
+        <h2 class="modal-title">📄 {{ t.resumeModalTitle }}</h2>
+        <p class="modal-subtitle">{{ t.resumeModalSubtitle }}</p>
+
+        <input type="file" accept=".txt,.md,.pdf,.docx" multiple class="file-input" @change="onResumeFilesChange" />
+        <div v-if="resumeUploading" class="resume-status">{{ t.uploading }}</div>
+        <div v-if="resumeUploadError" class="resume-status err">{{ resumeUploadError }}</div>
+
+        <div class="resume-list">
+          <div v-if="!resumeList.length" class="empty-history">{{ t.noResumeList }}</div>
+          <div class="resume-item" v-for="r in resumeList" :key="r.id">
+            <div class="resume-info">
+              <div class="resume-name">📄 {{ r.filename }}</div>
+              <div class="resume-preview">{{ (r.text || '').slice(0, 60) }}...</div>
+            </div>
+            <button class="del-btn" @click="deleteResume(r.id)">🗑</button>
+          </div>
+        </div>
+
+        <div class="modal-actions">
+          <button class="btn-cancel" style="flex:1" @click="showResumeModal = false">{{ t.closeBtn }}</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 登录/注册弹窗 -->
     <div class="modal-overlay" v-if="showAuthModal" @click.self="showAuthModal = false">
       <div class="modal-card" :class="isDarkMode ? 'modal-dark' : 'modal-light'">
         <h2 class="modal-title">{{ authMode === 'login' ? t.loginTitle : t.registerTitle }}</h2>
         <p class="modal-subtitle">{{ t.authSubtitle }}</p>
-        
         <div class="auth-form">
           <input v-model="authForm.username" :placeholder="t.usernamePlaceholder" class="modal-input" />
           <input v-model="authForm.password" type="password" :placeholder="t.passwordPlaceholder" class="modal-input" @keyup.enter="submitAuth" />
           <p v-if="authError" class="auth-error">{{ authError }}</p>
         </div>
-
         <div class="modal-actions">
           <button class="btn-cancel" @click="showAuthModal = false">{{ t.cancelBtn }}</button>
           <button class="btn-confirm" @click="submitAuth">{{ authMode === 'login' ? t.loginBtn : t.registerBtn }}</button>
@@ -139,12 +163,11 @@
       </div>
     </div>
 
-    <!-- ================= 历史报告弹窗 ================= -->
+    <!-- 历史报告弹窗 -->
     <div class="modal-overlay" v-if="showHistoryModal" @click.self="showHistoryModal = false">
       <div class="modal-card history-modal" :class="isDarkMode ? 'modal-dark' : 'modal-light'">
         <h2 class="modal-title">📜 {{ t.historyTitle }}</h2>
         <p class="modal-subtitle">{{ currentUser?.username }} {{ t.historySubtitle }}</p>
-
         <div class="history-list" v-if="historyList.length > 0">
           <div class="history-item" v-for="item in historyList" :key="item.id" @click="viewHistoryReport(item)">
             <div class="history-info">
@@ -154,16 +177,12 @@
             <div class="history-score">{{ item.total_score }} <small>{{ t.points }}</small></div>
           </div>
         </div>
-        <div v-else class="history-empty">
-          {{ t.historyEmpty }}
-        </div>
-
+        <div v-else class="history-empty">{{ t.historyEmpty }}</div>
         <div class="modal-actions" style="margin-top: 20px;">
           <button class="btn-cancel" style="flex:1" @click="showHistoryModal = false">{{ t.closeBtn }}</button>
         </div>
       </div>
     </div>
-
   </div>
 </template>
 
@@ -174,34 +193,54 @@ import axios from 'axios'
 
 const route = useRoute()
 const router = useRouter()
-const API_BASE = 'http://127.0.0.1:8000'
+const API_BASE = ''
 
-// ================= 状态控制 =================
-const isDarkMode = ref(route.query.theme !== 'light')
-const isEnglish = ref(localStorage.getItem('app_lang') === 'en')
+const isDarkMode = ref(route.query.theme ? route.query.theme !== 'light' : true)
+const isEnglish = ref(route.query.lang ? route.query.lang === 'en' : localStorage.getItem('app_lang') === 'en')
 
 const showModal = ref(false)
 const selectedJob = ref('')
-const selectedDuration = ref(10)
+const selectedMode = ref('infinite')
+const selectedStyle = ref('normal')
+const selectedResumeId = ref('')
 
-// 账号状态
+const resumeList = ref([])
+const resumeUploading = ref(false)
+const resumeUploadError = ref('')
+const showResumeModal = ref(false)
+
 const currentUser = ref(JSON.parse(localStorage.getItem('current_user') || 'null'))
 const showAuthModal = ref(false)
-const authMode = ref('login') // login | register
+const authMode = ref('login')
 const authForm = ref({ username: '', password: '' })
 const authError = ref('')
 
-// 历史报告状态
 const showHistoryModal = ref(false)
 const historyList = ref([])
 
-const toggleTheme = () => { isDarkMode.value = !isDarkMode.value }
+const RESUME_KEY = 'interview_resumes'
+
+const loadResumes = () => {
+  try {
+    resumeList.value = JSON.parse(localStorage.getItem(RESUME_KEY) || '[]')
+  } catch {
+    resumeList.value = []
+  }
+}
+const persistResumes = () => localStorage.setItem(RESUME_KEY, JSON.stringify(resumeList.value))
+
+onMounted(loadResumes)
+
+const toggleTheme = () => {
+  isDarkMode.value = !isDarkMode.value
+  router.replace({ query: { ...route.query, theme: isDarkMode.value ? 'dark' : 'light' } })
+}
 const toggleLang = () => {
   isEnglish.value = !isEnglish.value
   localStorage.setItem('app_lang', isEnglish.value ? 'en' : 'zh')
+  router.replace({ query: { ...route.query, lang: isEnglish.value ? 'en' : 'zh' } })
 }
 
-// ================= 字典 =================
 const dict = {
   zh: {
     title: '✨ AI 模拟面试平台 ✨',
@@ -212,23 +251,41 @@ const dict = {
     webTitle: 'Web 前端工程师',
     webDesc: '考察 HTML/CSS、JavaScript、Vue/React、浏览器原理等',
     startBtn: '开始面试',
-    modalTitle: '时间沙漏',
-    modalSubtitle: '请选择本次面试的总时长',
+    resumeCardTitle: '面试简历',
+    resumeEmptyHint: '点击管理/上传多份简历',
+    resumeCount: '已上传 {n} 份简历，点击管理',
+    manageResume: '管理简历',
+    historyTitle: '历史报告',
+    historyCardDesc: '查看过往面试评估记录',
+    viewHistory: '查看历史',
+    configTitle: '开始面试配置',
+    configSubtitle: '请选择面试模式与面试官风格',
+    modeLabel: '面试模式',
+    infiniteMode: '无限模式',
+    fullMockMode: '完全模拟面试',
+    styleLabel: '面试官风格',
+    normalStyle: '正常模式',
+    strictStyle: '严厉模式',
+    selectResumeLabel: '选择简历（可选）',
+    noResume: '不使用简历',
     cancelBtn: '取消',
-    confirmBtn: '开启面试',
+    confirmStart: '开始面试',
+    resumeModalTitle: '面试简历管理',
+    resumeModalSubtitle: '支持上传多份简历，面试时可选一份',
+    uploading: '正在解析简历...',
+    noResumeList: '还没有上传简历',
     loginTitle: '欢迎回来',
     registerTitle: '创建新账号',
-    authSubtitle: '登录后即可记录你的面试报告历史',
+    authSubtitle: '登录后即可记录面试报告历史',
     usernamePlaceholder: '请输入用户名',
     passwordPlaceholder: '请输入密码',
     loginBtn: '登录',
     registerBtn: '注册',
     switchToRegister: '没有账号？点这里去注册',
     switchToLogin: '已有账号？点这里去登录',
-    needLogin: '请先登录或注册账号再开始面试哦！',
-    historyTitle: '我的面试历史',
+    needLogin: '请先登录或注册账号再查看历史报告/开始面试',
     historySubtitle: '的报告记录',
-    historyEmpty: '还没有历史报告，快去面试一次吧！',
+    historyEmpty: '还没有历史报告',
     points: '分',
     closeBtn: '关闭'
   },
@@ -241,37 +298,53 @@ const dict = {
     webTitle: 'Web Frontend Engineer',
     webDesc: 'Evaluates HTML/CSS, JavaScript, Vue/React, browser principles, etc.',
     startBtn: 'Start Interview',
-    modalTitle: 'Hourglass',
-    modalSubtitle: 'Please select the total duration',
+    resumeCardTitle: 'Resume',
+    resumeEmptyHint: 'Click to manage/upload resumes',
+    resumeCount: '{n} resumes uploaded',
+    manageResume: 'Manage Resumes',
+    historyTitle: 'History',
+    historyCardDesc: 'View past interview reports',
+    viewHistory: 'View History',
+    configTitle: 'Interview Config',
+    configSubtitle: 'Select mode and interviewer style',
+    modeLabel: 'Mode',
+    infiniteMode: 'Infinite Mode',
+    fullMockMode: 'Full Mock Interview',
+    styleLabel: 'Interviewer Style',
+    normalStyle: 'Normal',
+    strictStyle: 'Strict',
+    selectResumeLabel: 'Select Resume (optional)',
+    noResume: 'No resume',
     cancelBtn: 'Cancel',
-    confirmBtn: 'Start Now',
+    confirmStart: 'Start',
+    resumeModalTitle: 'Resume Manager',
+    resumeModalSubtitle: 'Upload multiple resumes, choose one when interviewing',
+    uploading: 'Parsing resume...',
+    noResumeList: 'No resume uploaded',
     loginTitle: 'Welcome Back',
     registerTitle: 'Create Account',
-    authSubtitle: 'Login to save and view your interview report history',
+    authSubtitle: 'Login to save report history',
     usernamePlaceholder: 'Username',
     passwordPlaceholder: 'Password',
     loginBtn: 'Login',
     registerBtn: 'Register',
     switchToRegister: "Don't have an account? Register",
     switchToLogin: 'Already have an account? Login',
-    needLogin: 'Please login or register first!',
-    historyTitle: 'My Interview History',
+    needLogin: 'Please login first',
     historySubtitle: "'s report records",
-    historyEmpty: 'No history reports yet. Go take an interview!',
+    historyEmpty: 'No history reports yet',
     points: 'pts',
     closeBtn: 'Close'
   }
 }
-const t = computed(() => isEnglish.value ? dict.en : dict.zh)
+const t = computed(() => (isEnglish.value ? dict.en : dict.zh))
 
-// ================= 账号逻辑 =================
 const openAuthModal = (mode) => {
   authMode.value = mode
   authError.value = ''
   authForm.value = { username: '', password: '' }
   showAuthModal.value = true
 }
-
 const submitAuth = async () => {
   authError.value = ''
   if (!authForm.value.username.trim() || !authForm.value.password) {
@@ -290,13 +363,11 @@ const submitAuth = async () => {
     authError.value = e.response?.data?.detail || (isEnglish.value ? 'Operation failed' : '操作失败，请检查账号密码')
   }
 }
-
 const logout = () => {
   currentUser.value = null
   localStorage.removeItem('current_user')
 }
 
-// ================= 面试与历史逻辑 =================
 const handleSelectJob = (jobType) => {
   if (!currentUser.value) {
     alert(t.value.needLogin)
@@ -304,52 +375,91 @@ const handleSelectJob = (jobType) => {
     return
   }
   selectedJob.value = jobType
+  selectedMode.value = 'infinite'
+  selectedStyle.value = localStorage.getItem('interview_style') === 'strict' ? 'strict' : 'normal'
+  selectedResumeId.value = ''
   showModal.value = true
 }
 
 const confirmStart = () => {
-  router.push({ 
-    path: '/interview', 
-    query: { 
-      job: selectedJob.value, 
+  localStorage.setItem('interview_style', selectedStyle.value)
+  const resume = resumeList.value.find(r => r.id === selectedResumeId.value) || null
+  localStorage.setItem('interview_selected_resume', JSON.stringify(resume))
+  router.push({
+    path: '/interview',
+    query: {
+      job: selectedJob.value,
       lang: isEnglish.value ? 'en' : 'zh',
-      duration: selectedDuration.value,
-      theme: isDarkMode.value ? 'dark' : 'light'
-    } 
+      theme: isDarkMode.value ? 'dark' : 'light',
+      mode: selectedMode.value,
+      style: selectedStyle.value
+    }
   })
   showModal.value = false
 }
 
-const openHistoryModal = async () => {
-  if (!currentUser.value) return
+const openResumeModal = () => {
+  resumeUploadError.value = ''
+  showResumeModal.value = true
+}
+const onResumeFilesChange = async (e) => {
+  const files = Array.from(e.target.files || [])
+  if (!files.length) return
+  resumeUploadError.value = ''
+  resumeUploading.value = true
+  for (const file of files) {
+    try {
+      const form = new FormData()
+      form.append('file', file)
+      const res = await axios.post(`${API_BASE}/api/interview/upload-resume`, form, {
+        headers: { 'Content-Type': 'multipart/form-data' }
+      })
+      resumeList.value.unshift({
+        id: res.data.resume_id,
+        filename: file.name,
+        text: res.data.text || ''
+      })
+      persistResumes()
+    } catch (err) {
+      resumeUploadError.value = err.response?.data?.detail || (isEnglish.value ? 'Resume parse failed' : '简历解析失败')
+    }
+  }
+  resumeUploading.value = false
+  e.target.value = ''
+}
+const deleteResume = (id) => {
+  resumeList.value = resumeList.value.filter(r => r.id !== id)
+  persistResumes()
+}
+
+const openHistoryCard = async () => {
+  if (!currentUser.value) {
+    alert(t.value.needLogin)
+    openAuthModal('login')
+    return
+  }
   try {
     const res = await axios.get(`${API_BASE}/api/reports/${currentUser.value.id}`)
     historyList.value = res.data.reports || []
     showHistoryModal.value = true
-  } catch (e) {
+  } catch {
     alert(isEnglish.value ? 'Failed to load history' : '获取历史记录失败，请检查后端是否启动')
   }
 }
-
 const viewHistoryReport = (item) => {
   localStorage.setItem('interview_report', JSON.stringify(item.report))
   router.push({
     path: '/report',
-    query: {
-      theme: isDarkMode.value ? 'dark' : 'light',
-      lang: isEnglish.value ? 'en' : 'zh'
-    }
+    query: { theme: isDarkMode.value ? 'dark' : 'light', lang: isEnglish.value ? 'en' : 'zh' }
   })
 }
 </script>
 
 <style scoped>
-/* ================= 基础布局 ================= */
 .home-wrapper { width: 100vw; height: 100vh; display: flex; justify-content: center; align-items: center; margin: 0; padding: 0; overflow: hidden; position: relative; transition: background 0.8s ease; }
 .theme-dark { background: radial-gradient(ellipse at bottom, #1B2735 0%, #090A0F 100%); }
 .theme-light { background: linear-gradient(135deg, #FFDEE9 0%, #B5FFFC 100%); }
 
-/* 背景等原有样式保持不变 */
 .path-container { position: absolute; top: 0; left: 0; width: 100%; height: 100%; z-index: 1; pointer-events: none; overflow: hidden; }
 .road { position: absolute; bottom: -20vh; right: -20vw; width: 150vw; height: 120px; background: #FFD166; transform: rotate(-35deg); transform-origin: bottom right; box-shadow: 0 10px 30px rgba(255, 209, 102, 0.4); }
 .road-line { position: absolute; top: 50%; left: 0; width: 100%; height: 6px; background: repeating-linear-gradient(to right, white 0, white 30px, transparent 30px, transparent 60px); transform: translateY(-50%); opacity: 0.9; }
@@ -383,121 +493,85 @@ const viewHistoryReport = (item) => {
 @keyframes swing { 0% { transform: rotate(-8deg); } 100% { transform: rotate(8deg); } }
 @keyframes twinkle { 0% { opacity: 0.6; transform: scale(0.9); } 100% { opacity: 1; transform: scale(1.1); } }
 
-/* ================= 右上角控制栏 ================= */
-.top-controls { position: absolute; top: 30px; right: 40px; display: flex; gap: 12px; z-index: 10; flex-wrap: wrap; justify-content: flex-end; }
-.ctrl-btn { padding: 10px 18px; border-radius: 30px; cursor: pointer; font-weight: bold; font-size: 14px; transition: all 0.3s ease; box-shadow: 0 4px 15px rgba(0,0,0,0.1); }
+.top-controls { position: absolute; top: 25px; right: 30px; display: flex; gap: 10px; z-index: 10; flex-wrap: wrap; justify-content: flex-end; max-width: 70vw; }
+.ctrl-btn { padding: 10px 16px; border-radius: 30px; cursor: pointer; font-weight: bold; font-size: 13px; transition: all 0.3s ease; box-shadow: 0 4px 15px rgba(0,0,0,0.1); }
 .theme-dark .ctrl-btn { background: rgba(255, 255, 255, 0.1); color: #fff; border: 1px solid rgba(255, 255, 255, 0.2); }
 .theme-dark .ctrl-btn:hover { background: rgba(255, 255, 255, 0.2); box-shadow: 0 0 15px rgba(255, 255, 255, 0.3); }
 .theme-light .ctrl-btn { background: white; color: #FF6B6B; border: none; }
 .theme-light .ctrl-btn:hover { background: #FF6B6B; color: white; box-shadow: 0 4px 15px rgba(255, 107, 107, 0.4); }
 
-/* ================= 内容层与卡片 ================= */
 .content-box { position: relative; z-index: 3; text-align: center; display: flex; flex-direction: column; align-items: center; }
-.main-title { font-size: 48px; font-weight: 900; margin-bottom: 10px; transition: color 0.5s ease; }
-.theme-dark .main-title { background: linear-gradient(45deg, #00f2fe, #4facfe, #ff0844); -webkit-background-clip: text; -webkit-text-fill-color: transparent; text-shadow: 0 0 20px rgba(79, 172, 254, 0.4); }
+.main-title { font-size: 44px; font-weight: 900; margin-bottom: 8px; }
+.theme-dark .main-title { background: linear-gradient(45deg, #00f2fe, #4facfe, #ff0844); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
 .theme-light .main-title { background: linear-gradient(45deg, #FF6B6B, #4ECDC4); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
-.sub-title { font-size: 18px; margin-bottom: 50px; letter-spacing: 2px; transition: color 0.5s ease; }
-.theme-dark .sub-title { color: #a0aab5; }
-.theme-light .sub-title { color: #666; }
+.sub-title { font-size: 16px; margin-bottom: 30px; letter-spacing: 1px; }
+.theme-dark .sub-title { color: #a0aab5; } .theme-light .sub-title { color: #666; }
 
-.cards-container { display: flex; gap: 40px; }
-.role-card { width: 320px; padding: 40px 30px; border-radius: 24px; cursor: pointer; display: flex; flex-direction: column; align-items: center; position: relative; transition: all 0.5s cubic-bezier(0.175, 0.885, 0.32, 1.275); }
-.role-card:hover { transform: translateY(-15px) scale(1.05); }
-.theme-dark .role-card { background: rgba(255, 255, 255, 0.05); backdrop-filter: blur(15px); -webkit-backdrop-filter: blur(15px); }
-.theme-dark .card-java { border: 1px solid rgba(0, 242, 254, 0.3); box-shadow: 0 15px 35px rgba(0, 242, 254, 0.1); }
-.theme-dark .card-java:hover { border-color: #00f2fe; box-shadow: 0 15px 35px rgba(0, 242, 254, 0.4); }
-.theme-dark .card-web { border: 1px solid rgba(255, 8, 68, 0.3); box-shadow: 0 15px 35px rgba(255, 8, 68, 0.1); }
-.theme-dark .card-web:hover { border-color: #ff0844; box-shadow: 0 15px 35px rgba(255, 8, 68, 0.4); }
-.theme-dark .role-card h2 { color: #ffffff; }
-.theme-dark .role-card p { color: #a0aab5; }
-.theme-light .role-card { background: rgba(255, 255, 255, 0.85); box-shadow: 0 15px 35px rgba(0,0,0,0.08); }
-.theme-light .card-java { border: 2px solid #FFD166; }
-.theme-light .card-java:hover { box-shadow: 0 15px 35px rgba(255, 209, 102, 0.4); }
-.theme-light .card-web { border: 2px solid #4ECDC4; }
-.theme-light .card-web:hover { box-shadow: 0 15px 35px rgba(78, 205, 196, 0.4); }
-.theme-light .role-card h2 { color: #2D3436; }
-.theme-light .role-card p { color: #555; }
-.icon { font-size: 60px; margin-bottom: 20px; transition: filter 0.3s; }
-.theme-dark .icon { filter: drop-shadow(0 0 15px rgba(255,255,255,0.3)); }
-.theme-light .icon { filter: drop-shadow(0 4px 10px rgba(0,0,0,0.1)); }
-.role-card h2 { font-size: 24px; margin: 0 0 15px 0; letter-spacing: 1px; transition: color 0.3s; }
-.role-card p { font-size: 14px; line-height: 1.6; margin-bottom: 30px; flex: 1; transition: color 0.3s; }
-.btn-arrow { font-weight: bold; font-size: 16px; padding: 10px 25px; border-radius: 30px; transition: all 0.3s; }
-.theme-dark .btn-arrow { background: rgba(255, 255, 255, 0.1); color: white; }
-.theme-dark .card-java:hover .btn-arrow { background: #00f2fe; color: #000; box-shadow: 0 0 15px #00f2fe; }
-.theme-dark .card-web:hover .btn-arrow { background: #ff0844; color: #fff; box-shadow: 0 0 15px #ff0844; }
-.theme-light .btn-arrow { background: #f0f0f0; color: #555; }
-.theme-light .card-java:hover .btn-arrow { background: #FFD166; color: white; }
-.theme-light .card-web:hover .btn-arrow { background: #4ECDC4; color: white; }
+.cards-container { display: flex; gap: 30px; justify-content: center; }
+.extra-cards { margin-top: 22px; }
+.role-card { width: 300px; padding: 28px 24px; border-radius: 22px; cursor: pointer; display: flex; flex-direction: column; align-items: center; transition: all 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275); }
+.role-card:hover { transform: translateY(-10px) scale(1.03); }
+.theme-dark .role-card { background: rgba(255, 255, 255, 0.05); backdrop-filter: blur(15px); border: 1px solid rgba(0, 242, 254, 0.2); box-shadow: 0 12px 30px rgba(0, 0, 0, 0.4); }
+.theme-light .role-card { background: rgba(255, 255, 255, 0.88); border: 2px solid #FFD166; box-shadow: 0 12px 30px rgba(0,0,0,0.08); }
+.theme-dark .card-web { border-color: rgba(255, 8, 68, 0.3); }
+.theme-light .card-web, .theme-light .card-resume, .theme-light .card-history { border-color: #4ECDC4; }
+.theme-dark .card-resume, .theme-dark .card-history { border-color: rgba(255, 255, 255, 0.15); }
+.role-card h2 { font-size: 20px; margin: 0 0 10px 0; }
+.theme-dark .role-card h2 { color: #fff; } .theme-light .role-card h2 { color: #2D3436; }
+.role-card p { font-size: 13px; line-height: 1.5; margin-bottom: 16px; flex: 1; }
+.theme-dark .role-card p { color: #a0aab5; } .theme-light .role-card p { color: #666; }
+.icon { font-size: 42px; margin-bottom: 12px; }
+.btn-arrow { font-weight: bold; font-size: 14px; padding: 8px 18px; border-radius: 24px; background: rgba(255,255,255,0.1); }
+.theme-dark .btn-arrow { color: #fff; } .theme-light .btn-arrow { background: #f0f0f0; color: #555; }
 
-/* ================= 弹窗与沙漏样式 ================= */
-.modal-overlay { position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; background: rgba(0, 0, 0, 0.4); backdrop-filter: blur(5px); display: flex; justify-content: center; align-items: center; z-index: 100; }
-.modal-card { width: 400px; padding: 30px; border-radius: 28px; text-align: center; position: relative; animation: modal-pop 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275); }
-@keyframes modal-pop { 0% { transform: scale(0.8); opacity: 0; } 100% { transform: scale(1); opacity: 1; } }
-.modal-light { background: #ffffff; box-shadow: 0 20px 40px rgba(0,0,0,0.1), 0 0 0 4px #FFD166; }
+.modal-overlay { position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; background: rgba(0, 0, 0, 0.45); backdrop-filter: blur(5px); display: flex; justify-content: center; align-items: center; z-index: 100; }
+.modal-card { width: 420px; padding: 28px; border-radius: 24px; text-align: center; animation: modal-pop 0.3s; }
+@keyframes modal-pop { 0% { transform: scale(0.85); opacity: 0; } 100% { transform: scale(1); opacity: 1; } }
+.modal-light { background: #fff; box-shadow: 0 20px 40px rgba(0,0,0,0.12), 0 0 0 4px #FFD166; }
 .modal-light .modal-title { color: #2D3436; } .modal-light .modal-subtitle { color: #888; }
-.modal-light .duration-btn { background: #f4f7f6; border: 2px solid transparent; color: #333; }
-.modal-light .duration-btn.active { border-color: #FFD166; background: #FFF5B8; color: #d68a00; }
-.modal-dark { background: rgba(27, 39, 53, 0.95); backdrop-filter: blur(20px); border: 1px solid rgba(0, 242, 254, 0.3); box-shadow: 0 20px 40px rgba(0,0,0,0.5), 0 0 20px rgba(0, 242, 254, 0.2); }
+.modal-dark { background: rgba(27, 39, 53, 0.96); border: 1px solid rgba(0, 242, 254, 0.3); box-shadow: 0 20px 40px rgba(0,0,0,0.6); }
 .modal-dark .modal-title { color: #fff; } .modal-dark .modal-subtitle { color: #a0aab5; }
-.modal-dark .duration-btn { background: rgba(255, 255, 255, 0.05); border: 2px solid transparent; color: #ccc; }
-.modal-dark .duration-btn.active { border-color: #00f2fe; background: rgba(0, 242, 254, 0.1); color: #00f2fe; text-shadow: 0 0 10px rgba(0, 242, 254, 0.5); }
-
-.hourglass-wrapper { width: 100%; display: flex; justify-content: center; margin-bottom: 15px; }
-.hourglass { width: 50px; height: 90px; position: relative; display: flex; flex-direction: column; justify-content: space-between; }
-.glass-top, .glass-bottom { width: 100%; height: 40px; border: 2px solid rgba(150, 150, 150, 0.4); background: rgba(255, 255, 255, 0.1); position: relative; overflow: hidden; }
-.glass-top { clip-path: polygon(0 0, 100% 0, 75% 100%, 25% 100%); border-radius: 6px 6px 0 0; }
-.glass-bottom { clip-path: polygon(25% 0, 75% 0, 100% 100%, 0 100%); border-radius: 0 0 6px 6px; }
-.sand-top, .sand-bottom { position: absolute; left: 0; width: 100%; background: #FFD166; }
-.sand-top { bottom: 0; animation: sand-drop 4s infinite linear; }
-.sand-bottom { bottom: 0; height: 0%; animation: sand-fill 4s infinite linear; }
-.sand-stream { position: absolute; top: 40px; left: 50%; transform: translateX(-50%); width: 2px; height: 10px; background: #FFD166; animation: sand-flow 4s infinite linear; box-shadow: 0 0 4px #FFD166; }
-.modal-dark .sand-top, .modal-dark .sand-bottom, .modal-dark .sand-stream { background: #00f2fe; box-shadow: 0 0 10px #00f2fe; }
-.modal-dark .glass-top, .modal-dark .glass-bottom { border-color: rgba(0, 242, 254, 0.4); }
-@keyframes sand-drop { 0% { height: 100%; } 100% { height: 0%; } }
-@keyframes sand-fill { 0% { height: 0%; } 100% { height: 100%; } }
-@keyframes sand-flow { 0% { height: 10px; opacity: 1; } 85% { height: 10px; opacity: 1; } 100% { height: 0px; opacity: 0; } }
-
-.modal-title { font-size: 22px; margin: 0 0 5px; font-weight: bold; }
-.modal-subtitle { font-size: 14px; margin-bottom: 25px; }
-.duration-options { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 30px; justify-content: center; }
-.duration-btn { width: calc(33.33% - 10px); padding: 12px 0; border-radius: 16px; cursor: pointer; display: flex; flex-direction: column; align-items: center; transition: all 0.2s; }
-.duration-btn:hover { transform: translateY(-2px); }
-.time-num { font-size: 24px; font-weight: 900; line-height: 1; }
-.time-unit { font-size: 12px; font-weight: bold; margin-top: 5px; }
-.modal-actions { display: flex; gap: 15px; }
-.modal-actions button { flex: 1; padding: 14px; border-radius: 30px; border: none; font-size: 15px; font-weight: bold; cursor: pointer; transition: all 0.2s; }
+.modal-title { font-size: 21px; margin: 0 0 6px; font-weight: bold; }
+.modal-subtitle { font-size: 13px; margin-bottom: 16px; }
+.config-label { text-align: left; font-size: 13px; font-weight: bold; margin: 14px 0 8px; opacity: 0.85; }
+.mode-options { display: flex; gap: 12px; margin-bottom: 8px; }
+.mode-btn { flex: 1; padding: 12px 8px; border-radius: 14px; cursor: pointer; font-size: 14px; font-weight: bold; border: 2px solid transparent; background: rgba(255,255,255,0.08); color: inherit; transition: all 0.2s; }
+.modal-light .mode-btn { background: #f4f7f6; color: #333; }
+.mode-btn.active { border-color: #00f2fe; background: rgba(0,242,254,0.12); color: #00f2fe; }
+.modal-light .mode-btn.active { border-color: #FFD166; background: #FFF5B8; color: #d68a00; }
+.modal-select { width: 100%; padding: 10px 12px; border-radius: 12px; border: 1px solid rgba(150,150,150,0.35); background: rgba(255,255,255,0.08); color: inherit; font-size: 14px; outline: none; margin-bottom: 16px; }
+.modal-light .modal-select { background: #f4f7f6; color: #333; }
+.modal-actions { display: flex; gap: 12px; margin-top: 10px; }
+.modal-actions button { flex: 1; padding: 12px; border-radius: 26px; border: none; font-size: 14px; font-weight: bold; cursor: pointer; }
 .btn-cancel { background: #f0f0f0; color: #666; }
-.modal-dark .btn-cancel { background: rgba(255, 255, 255, 0.1); color: #ccc; }
+.modal-dark .btn-cancel { background: rgba(255,255,255,0.1); color: #ccc; }
 .btn-confirm { background: #FF6B6B; color: white; }
 .modal-dark .btn-confirm { background: #00f2fe; color: #000; }
-.btn-confirm:hover { transform: scale(1.02); box-shadow: 0 4px 15px rgba(255, 107, 107, 0.4); }
 
-/* ================= 账号表单与历史列表样式 ================= */
-.auth-form { display: flex; flex-direction: column; gap: 15px; margin-bottom: 25px; }
-.modal-input { padding: 14px 18px; border-radius: 14px; border: 1px solid transparent; outline: none; font-size: 15px; text-align: center; }
-.modal-light .modal-input { background: #f4f7f6; color: #333; border-color: #e0e0e0; }
-.modal-light .modal-input:focus { border-color: #FFD166; background: #fff; }
-.modal-dark .modal-input { background: rgba(255, 255, 255, 0.08); color: #fff; border-color: rgba(255, 255, 255, 0.15); }
-.modal-dark .modal-input:focus { border-color: #00f2fe; box-shadow: 0 0 10px rgba(0, 242, 254, 0.2); }
-.auth-error { color: #ff4d4f; font-size: 13px; margin: 0; }
-.switch-auth { margin-top: 15px; font-size: 13px; cursor: pointer; text-decoration: underline; opacity: 0.8; }
-.modal-light .switch-auth { color: #666; }
-.modal-dark .switch-auth { color: #a0aab5; }
+.file-input { width: 100%; font-size: 12px; margin-bottom: 10px; }
+.resume-status { font-size: 12px; text-align: left; margin-bottom: 6px; }
+.resume-status.err { color: #ff4d4f; }
+.resume-list { max-height: 240px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; text-align: left; margin-top: 10px; }
+.resume-item { display: flex; justify-content: space-between; align-items: center; padding: 10px 12px; border-radius: 12px; background: rgba(255,255,255,0.06); }
+.theme-light .resume-item { background: #f4f7f6; }
+.resume-name { font-size: 14px; font-weight: bold; }
+.resume-preview { font-size: 12px; opacity: 0.7; margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 260px; }
+.del-btn { background: transparent; border: none; cursor: pointer; font-size: 15px; opacity: 0.7; }
+
+.auth-form { display: flex; flex-direction: column; gap: 14px; margin-bottom: 18px; }
+.modal-input { padding: 12px 16px; border-radius: 12px; border: 1px solid rgba(150,150,150,0.35); font-size: 14px; text-align: center; outline: none; background: rgba(255,255,255,0.08); color: inherit; }
+.modal-light .modal-input { background: #f4f7f6; color: #333; }
+.auth-error { color: #ff4d4f; font-size: 12px; margin: 0; }
+.switch-auth { margin-top: 14px; font-size: 12px; cursor: pointer; text-decoration: underline; opacity: 0.8; }
 
 .history-modal { width: 460px; max-height: 80vh; display: flex; flex-direction: column; }
-.history-list { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; max-height: 45vh; padding-right: 5px; }
-.history-item { display: flex; justify-content: space-between; align-items: center; padding: 14px 18px; border-radius: 14px; cursor: pointer; transition: all 0.2s; text-align: left; }
-.modal-light .history-item { background: #f4f7f6; color: #333; }
-.modal-light .history-item:hover { background: #FFF5B8; transform: translateX(4px); }
-.modal-dark .history-item { background: rgba(255, 255, 255, 0.05); color: #fff; border: 1px solid rgba(255,255,255,0.08); }
-.modal-dark .history-item:hover { background: rgba(0, 242, 254, 0.1); border-color: #00f2fe; transform: translateX(4px); }
+.history-list { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; max-height: 45vh; }
+.history-item { display: flex; justify-content: space-between; align-items: center; padding: 12px 16px; border-radius: 12px; cursor: pointer; text-align: left; background: rgba(255,255,255,0.06); }
+.theme-light .history-item { background: #f4f7f6; }
 .history-info { display: flex; flex-direction: column; gap: 4px; }
-.history-job { font-weight: bold; font-size: 15px; }
+.history-job { font-weight: bold; font-size: 14px; }
 .history-time { font-size: 12px; opacity: 0.65; }
-.history-score { font-size: 24px; font-weight: 900; }
-.modal-light .history-score { color: #409EFF; }
-.modal-dark .history-score { color: #00f2fe; text-shadow: 0 0 10px rgba(0,242,254,0.4); }
-.history-score small { font-size: 12px; font-weight: normal; }
-.history-empty { padding: 30px 0; opacity: 0.7; font-size: 14px; }
+.history-score { font-size: 22px; font-weight: 900; color: #00f2fe; }
+.theme-light .history-score { color: #409EFF; }
+.history-empty { padding: 26px 0; opacity: 0.7; font-size: 14px; }
 </style>
