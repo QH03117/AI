@@ -23,7 +23,6 @@
         </div>
 
         <div class="header-right">
-          <!-- 语音播报开关 -->
           <button
             v-if="ttsSupported"
             class="icon-btn"
@@ -31,17 +30,13 @@
             :title="t.voiceSwitch"
             @click="toggleVoice"
           >{{ voicesOn ? '🔊' : '🔇' }}</button>
-          <!-- 历史会话 -->
           <button class="icon-btn" :title="t.history" @click="showSidebar = !showSidebar">📚</button>
-          <!-- 新建对话 -->
           <button class="icon-btn" :title="t.newChat" @click="startNewConversation">➕</button>
 
-          <!-- 计时器 -->
           <div class="timer" :class="{ 'timer-warning': timeLeft <= 60 }">
             <span class="timer-ico">⏱️</span><span>{{ formattedTime }}</span>
           </div>
 
-          <!-- 退出按钮 -->
           <button class="exit-btn" @click="exitInterview"> {{ t.exit }} </button>
         </div>
       </div>
@@ -51,7 +46,6 @@
         <div v-for="(msg, idx) in messages" :key="idx" :class="['msg', msg.role]">
           <div v-if="msg.role === 'ai'" class="avatar ai-avatar">{{ isStrict ? '😤' : '🤖' }}</div>
           <div class="bubble">{{ msg.content }}</div>
-          <!-- 单条 AI 消息手动重播语音；朗读中再点一次 = 停止 -->
           <button
             v-if="msg.role === 'ai' && ttsSupported"
             class="replay-btn"
@@ -62,14 +56,13 @@
           <div v-if="msg.role === 'user'" class="avatar user-avatar">🙋‍♂️</div>
         </div>
 
-        <!-- AI 正在思考的提示 -->
         <div v-if="isLoading" class="msg ai">
           <div class="avatar ai-avatar">{{ isStrict ? '😤' : '🤖' }}</div>
           <div class="bubble loading-bubble">{{ t.thinking }}</div>
         </div>
       </div>
 
-      <!-- 聊天区悬浮：回到顶部 / 回到底部 -->
+      <!-- 悬浮回顶/回底 -->
       <div class="float-btns">
         <button v-show="showTopBtn" class="float-btn" :title="t.backToTop" @click="scrollToTop">⬆️</button>
         <button v-show="showBottomBtn" class="float-btn" :title="t.backToBottom" @click="scrollToBottom">⬇️</button>
@@ -83,7 +76,6 @@
           :placeholder="t.inputPlaceholder"
           :disabled="isLoading || isFinished"
         />
-        <!-- 麦克风语音输入：浏览器不支持时整个按钮隐藏 -->
         <button
           v-if="recognitionSupported"
           class="mic-btn"
@@ -99,7 +91,7 @@
 
     </div>
 
-    <!-- 历史会话侧边栏（抽屉） -->
+    <!-- 历史会话侧边栏 -->
     <div class="sidebar-mask" v-if="showSidebar" @click="showSidebar = false"></div>
     <aside class="sidebar" :class="{ open: showSidebar }">
       <div class="sidebar-head">
@@ -135,7 +127,6 @@ const job = route.query.job || 'java_backend'
 const isEnglish = route.query.lang === 'en'
 const isDarkMode = route.query.theme !== 'light'
 const durationMins = parseInt(route.query.duration) || 10
-// 新增：接收面试官风格
 const isStrict = route.query.style === 'strict'
 
 const messages = ref([])
@@ -149,18 +140,16 @@ const API_BASE = ''
 const timeLeft = ref(durationMins * 60)
 let timerInterval = null
 
-// ========== 语音 / 打字机 / 历史 相关状态 ==========
-const voicesOn = ref(true)        // TTS 自动朗读开关
-const recording = ref(false)      // 麦克风是否正在录音
-const historyList = ref([])       // 本地历史会话
-const deletedSessions = ref(new Set()) // 已手动删除、禁止再写回的会话
-const showSidebar = ref(false)    // 侧边栏开关
-const showTopBtn = ref(false)     // 回顶按钮是否显示
-const showBottomBtn = ref(false)  // 回底按钮是否显示
-const speaking = ref(false)        // TTS 当前是否正在朗读
-const speakingText = ref('')      // 正在朗读的内容（用于高亮对应消息）
+const voicesOn = ref(true)
+const recording = ref(false)
+const historyList = ref([])
+const deletedSessions = ref(new Set())
+const showSidebar = ref(false)
+const showTopBtn = ref(false)
+const showBottomBtn = ref(false)
+const speaking = ref(false)
+const speakingText = ref('')
 
-// 浏览器能力检测（降级处理）
 const RecognitionCtor = window.SpeechRecognition || window.webkitSpeechRecognition
 const recognitionSupported = !!RecognitionCtor
 const ttsSupported = 'speechSynthesis' in window
@@ -227,7 +216,6 @@ const dict = {
 }
 const t = computed(() => isEnglish ? dict.en : dict.zh)
 
-// ---------- 滚动 ----------
 const scrollToBottom = async () => {
   await nextTick()
   if (chatBoxRef.value) {
@@ -244,18 +232,16 @@ const onChatScroll = () => {
   showBottomBtn.value = el.scrollHeight - el.scrollTop - el.clientHeight > 200
 }
 
-// ---------- TTS 语音播报 ----------
+// ---------- TTS ----------
 let cachedVoices = []
 const refreshVoices = () => {
   if (ttsSupported) cachedVoices = window.speechSynthesis.getVoices()
 }
 if (ttsSupported) {
   refreshVoices()
-  // 部分浏览器语音列表是异步加载的，加载完成后再缓存一次
   window.speechSynthesis.onvoiceschanged = refreshVoices
 }
 
-// 在可用音色里挑一个更自然的：优先女声 / 常见优质中文音色
 const pickVoice = () => {
   const list = cachedVoices
   if (!list.length) return null
@@ -264,7 +250,7 @@ const pickVoice = () => {
   const score = (v) => {
     let s = 0
     const n = (v.name || '').toLowerCase()
-    if (/yaoyao/.test(n)) s += 30          // 优先 Yaoyao 女声
+    if (/yaoyao/.test(n)) s += 30
     else if (/female|woman|huihui|xiaoxiao|xiaoxuan|xiaoyi|tingting|xiaomei|xiaohan|xiaomo|yunxia|xiaochen|xiaomeng/.test(n)) s += 10
     return s
   }
@@ -273,7 +259,6 @@ const pickVoice = () => {
 
 const speak = (text) => {
   if (!ttsSupported || !text) return
-  // 先停掉上一句，避免叠加
   window.speechSynthesis.cancel()
   const utter = new SpeechSynthesisUtterance(text)
   utter.lang = isEnglish ? 'en-US' : 'zh-CN'
@@ -293,7 +278,6 @@ const stopSpeak = () => {
   speaking.value = false
   speakingText.value = ''
 }
-// 点喇叭：正在读这句就停止，否则重新朗读
 const onReplay = (text) => {
   if (speaking.value && speakingText.value === text) {
     stopSpeak()
@@ -306,10 +290,9 @@ const toggleVoice = () => {
   if (!voicesOn.value) stopSpeak()
 }
 
-// ---------- ASR 语音识别 ----------
+// ---------- ASR ----------
 const toggleRecognition = () => {
   if (!recognitionSupported) return
-  // 再次点击 = 停止录音
   if (recording.value) {
     recognition && recognition.stop()
     return
@@ -321,7 +304,6 @@ const toggleRecognition = () => {
 
   recognition.onresult = (event) => {
     const spoken = event.results[0][0].transcript
-    // 识别结果追加到输入框，方便用户再编辑后发送
     inputText.value = inputText.value.trim()
       ? `${inputText.value.trim()} ${spoken}`
       : spoken
@@ -329,12 +311,11 @@ const toggleRecognition = () => {
   recognition.onend = () => { recording.value = false }
   recognition.onerror = (event) => {
     recording.value = false
-    // 把具体错误类型暴露出来，便于定位：not-allowed=麦克风权限，network=识别服务连不上，no-speech=没听到声音
     const reason = event && event.error ? event.error : 'unknown'
     const tip = {
       'not-allowed': '麦克风权限被拒绝，请在浏览器地址栏左侧允许麦克风后重试',
       'service-not-allowed': '语音服务被禁用，请换 Chrome/Edge 并允许权限',
-      'network': '语音识别服务网络连接失败（国内浏览器常走在线识别服务），建议换 Chrome 或检查网络',
+      'network': '语音识别服务网络连接失败，建议换 Chrome 或检查网络',
       'no-speech': '没有听到声音，请靠近麦克风再说一次',
       'audio-capture': '未检测到麦克风设备，请检查麦克风是否被占用',
       'aborted': '录音已中止'
@@ -345,8 +326,7 @@ const toggleRecognition = () => {
   recording.value = true
 }
 
-// ---------- 打字机效果 ----------
-// 按消息数组索引逐字填充（走 Vue 响应式代理，保证每字都触发刷新）
+// ---------- 打字机 ----------
 const typewrite = (fullText, msgIndex) => {
   return new Promise((resolve) => {
     let i = 0
@@ -354,7 +334,6 @@ const typewrite = (fullText, msgIndex) => {
     if (typeTimer) clearInterval(typeTimer)
     typeTimer = setInterval(() => {
       i++
-      // 每帧都通过响应式数组索引取值赋值，避免缓存到非代理对象导致不刷新
       messages.value[msgIndex].content = fullText.slice(0, i)
       scrollToBottom()
       if (i >= fullText.length) {
@@ -366,7 +345,7 @@ const typewrite = (fullText, msgIndex) => {
   })
 }
 
-// ---------- 本地历史会话 ----------
+// ---------- 本地历史 ----------
 const loadHistory = () => {
   try {
     historyList.value = JSON.parse(localStorage.getItem(HISTORY_KEY) || '[]')
@@ -377,12 +356,10 @@ const loadHistory = () => {
 const persistHistory = () => {
   localStorage.setItem(HISTORY_KEY, JSON.stringify(historyList.value))
 }
-// 把当前会话保存进历史（已存在则更新）；没有发过言的空会话不入库
 const saveCurrentToHistory = () => {
   const hasUser = messages.value.some(m => m.role === 'user')
   if (!hasUser) return
   if (!sessionId.value) return
-  // 已被手动删除的会话，禁止再写回历史
   if (deletedSessions.value.has(sessionId.value)) return
   const firstUser = messages.value.find(m => m.role === 'user')
   const title = firstUser ? firstUser.content.slice(0, 20) : t.value.interviewTitle
@@ -407,7 +384,6 @@ const formatTime = (ts) => {
   const mm = String(d.getMinutes()).padStart(2, '0')
   return `${d.getMonth() + 1}/${d.getDate()} ${hh}:${mm}`
 }
-// 点击历史会话：回填消息（只读回看）
 const loadConversation = (item) => {
   saveCurrentToHistory()
   messages.value = item.messages.map(m => ({ ...m }))
@@ -419,7 +395,6 @@ const deleteConversation = (sid) => {
   historyList.value = historyList.value.filter(h => h.sessionId !== sid)
   deletedSessions.value.add(sid)
   persistHistory()
-  // 删的是当前正在进行的会话：清空当前视图，另开一场新面试，避免残留消息被写回
   if (sid === sessionId.value) {
     messages.value = []
     inputText.value = ''
@@ -430,18 +405,18 @@ const deleteConversation = (sid) => {
   }
 }
 
-// ---------- 会话初始化 / 新建对话 ----------
+// ---------- 会话初始化 / 新建 ----------
 const initInterview = async () => {
   const res = await axios.post(`${API_BASE}/api/interview/start`, {
     job_type: job,
-    style: isStrict ? 'strict' : 'normal'
+    style: isStrict ? 'strict' : 'normal',
+    lang: isEnglish ? 'en' : 'zh' // 融合知识库后必须带 lang
   })
   sessionId.value = res.data.session_id
   messages.value.push({ role: 'ai', content: res.data.message })
   scrollToBottom()
 }
 
-// 新建对话：先保存当前，再开一场新面试
 const startNewConversation = async () => {
   saveCurrentToHistory()
   messages.value = []
@@ -461,7 +436,6 @@ onMounted(async () => {
   startTimer()
   try {
     await initInterview()
-    // 开场消息若开启播报则朗读（浏览器可能拦截自动播放，可点消息旁喇叭重播）
     if (voicesOn.value) speak(messages.value[0]?.content)
   } catch (e) {
     alert('后端连接失败，请检查服务是否启动！')
@@ -506,13 +480,10 @@ const send = async () => {
       user_text: text
     })
     const reply = res.data.reply
-    // 先放一条空的 AI 消息，记下数组索引，再用打字机按索引逐字填充
     messages.value.push({ role: 'ai', content: '' })
     const aiIdx = messages.value.length - 1
     await typewrite(reply, aiIdx)
-    // 同步更新本地历史（不新增重复条目）
     saveCurrentToHistory()
-    // 打字完成后，若开启播报则朗读整句
     if (voicesOn.value) speak(reply)
   } catch (e) {
     messages.value.push({ role: 'ai', content: '网络开小差了...' })
@@ -566,7 +537,13 @@ const finish = async (isTimeOut = false) => {
 const exitInterview = () => {
   if (confirm(t.value.confirmExit)) {
     saveCurrentToHistory()
-    router.push('/')
+    router.push({
+      path: '/',
+      query: {
+        theme: isDarkMode ? 'dark' : 'light',
+        lang: isEnglish ? 'en' : 'zh'
+      }
+    })
   }
 }
 </script>
