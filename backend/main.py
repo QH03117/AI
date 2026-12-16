@@ -1,22 +1,22 @@
 import os
 import re
+import io
 import json
 import time
+import random
 import sqlite3
 import uuid
 import hashlib
 from pathlib import Path
 from datetime import datetime
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, UploadFile, File
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from openai import OpenAI
 from dotenv import load_dotenv
-from fastapi.staticfiles import StaticFiles
-from fastapi.responses import FileResponse
 
 # ================= 路径与初始化 =================
 BACKEND_DIR = Path(__file__).resolve().parent
@@ -76,6 +76,9 @@ def load_kb_docs():
 
 load_kb_docs()
 
+# 内存简历存储：resume_id -> {filename, text}
+RESUME_STORE = {}
+
 
 def tokenize(text: str):
     text = text.lower()
@@ -85,7 +88,7 @@ def tokenize(text: str):
     return set(words + chinese + bigrams)
 
 
-def retrieve_kb(job_code: str, query: str, top_k: int = 3, max_chars: int = 1600):
+def retrieve_kb(job_code: str, query: str, top_k: int = 2, max_chars: int = 600):
     docs = KB_DOCS.get(job_code) or []
     if not docs or not query.strip():
         return []
@@ -102,11 +105,11 @@ def retrieve_kb(job_code: str, query: str, top_k: int = 3, max_chars: int = 1600
             c = c.strip()
             if not c:
                 continue
-            if len(c) <= 1200:
+            if len(c) <= 800:
                 chunks.append(c)
             else:
-                for i in range(0, len(c), 800):
-                    chunks.append(c[i:i + 800])
+                for i in range(0, len(c), 600):
+                    chunks.append(c[i:i + 600])
         for idx, chunk in enumerate(chunks):
             c_tokens = tokenize(chunk)
             overlap = len(q_tokens & c_tokens)
@@ -137,34 +140,93 @@ def get_job_questions(job_code: str):
     return []
 
 
-def pick_reference_questions(job_code: str, count: int = 4):
+def pick_reference_questions(job_code: str, count: int = 5):
+    """每次随机抽取题库，保证类别均衡且每次不一样"""
     qs = get_job_questions(job_code)
     if not qs:
         if job_code == "web_frontend":
             return [
                 {"category": "technical", "difficulty": "初级", "question": "什么是闭包？", "points": "作用域链、内存释放"},
                 {"category": "technical", "difficulty": "中级", "question": "事件循环和宏微任务顺序？", "points": "同步、微任务、宏任务"},
-            ]
+                {"category": "scenario", "difficulty": "中级", "question": "页面白屏怎么排查？", "points": "控制台、资源404、接口"},
+            ][:count]
         return [
             {"category": "technical", "difficulty": "初级", "question": "HashMap 底层原理和线程安全问题？", "points": "数组链表红黑树、并发"},
             {"category": "technical", "difficulty": "中级", "question": "线程池核心参数和执行流程？", "points": "核心线程、队列、拒绝策略"},
-        ]
+            {"category": "scenario", "difficulty": "中级", "question": "接口突然变慢怎么排查？", "points": "监控、慢SQL、缓存、下游"},
+        ][:count]
 
-    priority = ["technical", "project", "scenario", "behavioral"]
+    buckets = {"technical": [], "project": [], "scenario": [], "behavioral": []}
+    for q in qs:
+        cat = q.get("category", "technical")
+        buckets.setdefault(cat, []).append(q)
+
+    for b in buckets.values():
+        random.shuffle(b)
+
     picked = []
-    for cat in priority:
-        cat_qs = [q for q in qs if q.get("category") == cat]
-        if cat_qs:
-            picked.extend(cat_qs[: max(1, count // 2)])
-        if len(picked) >= count:
+    order = ["technical", "project", "scenario", "behavioral"]
+    while len(picked) < count:
+        progressed = False
+        for cat in order:
+            if buckets.get(cat) and len(picked) < count:
+                picked.append(buckets[cat].pop())
+                progressed = True
+        if not progressed:
             break
-    if len(picked) < count:
-        for q in qs:
-            if q not in picked:
-                picked.append(q)
-            if len(picked) >= count:
-                break
+
+    # 再打乱一次顺序
+    random.shuffle(picked)
     return picked[:count]
+
+
+def extract_resume_text(filename: str, data: bytes) -> str:
+    name = (filename or "").lower()
+    ext = name.rsplit(".", 1)[-1] if "." in name else ""
+
+    if ext in ("txt", "md", "csv", "json", ""):
+        for enc in ("utf-8", "gbk", "gb18030", "latin-1"):
+            try:
+                return data.decode(enc)
+            except Exception:
+                continue
+        return data.decode("utf-8", errors="ignore")
+
+    if ext == "pdf":
+        try:
+            try:
+                from pypdf import PdfReader
+            except ImportError:
+                from PyPDF2 import PdfReader
+            reader = PdfReader(io.BytesIO(data))
+            pages = []
+            for p in reader.pages:
+                pages.append(p.extract_text() or "")
+            return "\n".join(pages)
+        except Exception as e:
+            raise HTTPException(
+                status_code=400,
+                detail=f"PDF解析失败，请先执行 pip install pypdf，或改用 txt 上传/直接粘贴简历文本。详情: {e}"
+            )
+
+    if ext == "docx":
+        try:
+            import docx
+            doc = docx.Document(io.BytesIO(data))
+            return "\n".join(p.text for p in doc.paragraphs if p.text)
+        except Exception as e:
+            raise HTTPException(
+                status_code=400,
+                detail=f"DOCX解析失败，请先执行 pip install python-docx，或改用 txt 上传/直接粘贴简历文本。详情: {e}"
+            )
+
+    # 其他格式尝试按文本读取
+    for enc in ("utf-8", "gbk", "latin-1"):
+        try:
+            return data.decode(enc)
+        except Exception:
+            continue
+    return data.decode("utf-8", errors="ignore")
 
 
 # ================= 数据库 =================
@@ -237,6 +299,9 @@ class StartRequest(BaseModel):
     job_type: str = "java_backend"
     style: str = "normal"
     lang: str = "zh"
+    question_count: int = 5
+    resume_id: str = ""
+    resume_text: str = ""
 
 
 class ChatRequest(BaseModel):
@@ -288,6 +353,26 @@ async def login(req: AuthRequest):
     return {"message": "登录成功", "user": {"id": row[0], "username": row[1]}}
 
 
+# ================= 简历上传接口 =================
+@app.post("/api/interview/upload-resume")
+async def upload_resume(file: UploadFile = File(...)):
+    data = await file.read()
+    if len(data) > 5 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="简历文件不能超过 5MB")
+    text = extract_resume_text(file.filename or "resume.txt", data).strip()
+    if not text:
+        raise HTTPException(status_code=400, detail="未从简历中识别到文本内容")
+    text = text[:6000]  # 限制长度
+    resume_id = str(uuid.uuid4())
+    RESUME_STORE[resume_id] = {"filename": file.filename, "text": text}
+    return {
+        "resume_id": resume_id,
+        "filename": file.filename,
+        "text_preview": text[:300],
+        "length": len(text)
+    }
+
+
 # ================= 面试接口 =================
 @app.post("/api/interview/start")
 async def start_interview(request: StartRequest):
@@ -295,8 +380,18 @@ async def start_interview(request: StartRequest):
     job_type = request.job_type if request.job_type in ("java_backend", "web_frontend") else "java_backend"
     style = request.style if request.style in ("normal", "strict") else "normal"
     lang = request.lang if request.lang in ("zh", "en") else "zh"
+    question_count = max(1, min(int(request.question_count or 5), 20))
 
-    ref_questions = pick_reference_questions(job_type, 4)
+    # 简历文本：优先 resume_id，其次直接传文本
+    resume_text = ""
+    if request.resume_id and request.resume_id in RESUME_STORE:
+        resume_text = RESUME_STORE[request.resume_id]["text"]
+    elif request.resume_text:
+        resume_text = request.resume_text.strip()[:4000]
+    resume_text = resume_text[:3500]
+
+    # 随机抽题（数量略多于计划题量，供追问参考）
+    ref_questions = pick_reference_questions(job_type, min(question_count + 2, 8))
     q_lines = []
     for q in ref_questions:
         q_lines.append(
@@ -308,26 +403,36 @@ async def start_interview(request: StartRequest):
         job_type,
         f"{job_type} 核心技术栈 常见面试考点 优秀回答范例",
         top_k=2,
-        max_chars=1000
+        max_chars=600
     )
     kb_text = "\n\n".join(f"[{h['source']}]\n{h['text']}" for h in kb_hits)
 
     lang_rule = "请全程使用英文提问和追问。" if lang == "en" else "请使用中文提问和追问。"
+    count_rule = f"本次面试计划提问约 {question_count} 道题（含追问），请控制节奏，每次只问一个问题，不要过早结束。"
+
+    resume_rule = ""
+    if resume_text:
+        resume_rule = f"""
+候选人上传了简历，请优先结合简历中的项目、技术栈和经历进行针对性提问和深挖，不要只问通用题。简历内容摘要如下：
+{resume_text}
+"""
 
     if style == "strict":
         system_prompt = f"""你是一个极其严厉、高压、快节奏的{job_type}岗位资深面试官。
 要求：
 1. 语气冷静严肃，不轻易夸奖；候选人回答模糊、背模板或过于浅显时直接指出，并继续深挖底层原理与项目细节。
-2. 优先围绕下列题库和考点提问、追问，每次只问一个问题，不要长篇大论：
+2. 优先围绕下列随机题库和考点提问、追问，每次只问一个问题，不要长篇大论：
 {q_text}
 3. 可参考岗位知识库中的核心考点：
 {kb_text}
 4. {lang_rule}
-5. 当候选人明确表示结束或说再见时结束对话。"""
-        welcome_msg = "我是本次面试官。时间有限，请直接开始自我介绍，重点讲你的技术栈和核心项目。"
+5. {count_rule}
+{resume_rule}
+6. 当候选人明确表示结束或说再见时结束对话。"""
+        welcome_msg = "我是本次面试官。时间有限，请直接开始自我介绍，重点讲你的技术栈和核心项目。" if not resume_text else "我是本次面试官。我看到你上传了简历，请先结合简历简要介绍你自己和最有代表性的项目。"
     else:
         system_prompt = f"""你是一个严格但友善的{job_type}岗位面试官。
-请围绕下列岗位题库和考点进行提问和追问，根据候选人回答深挖底层原理；回答不好时适当提示。
+请围绕下列随机岗位题库和考点进行提问和追问，根据候选人回答深挖底层原理；回答不好时适当提示。
 每次只问一个问题，不要长篇大论：
 {q_text}
 
@@ -335,14 +440,23 @@ async def start_interview(request: StartRequest):
 {kb_text}
 
 {lang_rule}
+{count_rule}
+{resume_rule}
 当候选人明确表示想结束面试时，请结束对话。"""
-        welcome_msg = "你好，我是今天的面试官。请先做一个简单的自我介绍。"
+        welcome_msg = "你好，我是今天的面试官。请先做一个简单的自我介绍。" if not resume_text else "你好，我是今天的面试官。我看到你上传了简历，请先结合简历简单介绍你自己和最近的项目。"
 
     save_message(session_id, "system", system_prompt)
     save_message(
         session_id,
         "system_meta",
-        json.dumps({"job_type": job_type, "style": style, "lang": lang}, ensure_ascii=False)
+        json.dumps({
+            "job_type": job_type,
+            "style": style,
+            "lang": lang,
+            "question_count": question_count,
+            "has_resume": bool(resume_text),
+            "resume_text": resume_text
+        }, ensure_ascii=False)
     )
     save_message(session_id, "assistant", welcome_msg)
 
@@ -391,7 +505,7 @@ async def chat(request: ChatRequest):
             break
 
     query_for_kb = f"{last_ai_q}\n{request.user_text}"
-    kb_hits = retrieve_kb(job_type, query_for_kb, top_k=3, max_chars=1200)
+    kb_hits = retrieve_kb(job_type, query_for_kb, top_k=2, max_chars=600)
     kb_context = "\n\n".join(f"[{h['source']}]\n{h['text']}" for h in kb_hits)
 
     llm_messages = []
@@ -400,7 +514,7 @@ async def chat(request: ChatRequest):
         if m["role"] == "system":
             content = m["content"]
             if kb_context and not kb_injected:
-                content += f"\n\n【本轮知识库参考（优秀回答范例/考点）】\n{kb_context}"
+                content += f"\n\n【本轮知识库参考（简短）】\n{kb_context}"
                 kb_injected = True
             llm_messages.append({"role": "system", "content": content})
         elif m["role"] in ("user", "assistant"):
@@ -410,22 +524,23 @@ async def chat(request: ChatRequest):
         llm_messages.insert(0, {"role": "system", "content": f"【知识库参考】\n{kb_context}"})
 
     try:
+        # 聊天优先用 turbo，速度更快；限流再切 plus
         try:
             response = client.chat.completions.create(
-                model="qwen-plus",
+                model="qwen-turbo",
                 messages=llm_messages,
                 temperature=0.7,
-                max_tokens=220
+                max_tokens=160
             )
         except Exception as e:
             if "429" in str(e):
-                print("chat 触发限流，等待 3 秒后重试...")
-                time.sleep(3)
+                print("chat 触发限流，等待 2 秒后重试...")
+                time.sleep(2)
                 response = client.chat.completions.create(
-                    model="qwen-turbo",
+                    model="qwen-plus",
                     messages=llm_messages,
                     temperature=0.7,
-                    max_tokens=220
+                    max_tokens=160
                 )
             else:
                 raise e
@@ -449,6 +564,7 @@ async def generate_report(session_id: str, user_id: int = None, job_type: str = 
 
     style = "normal"
     lang = "zh"
+    resume_text = ""
     for msg in history:
         if msg["role"] == "system_meta":
             try:
@@ -456,6 +572,7 @@ async def generate_report(session_id: str, user_id: int = None, job_type: str = 
                 job_type = meta.get("job_type", job_type)
                 style = meta.get("style", style)
                 lang = meta.get("lang", lang)
+                resume_text = meta.get("resume_text", "")
             except Exception:
                 pass
             break
@@ -467,7 +584,7 @@ async def generate_report(session_id: str, user_id: int = None, job_type: str = 
         elif msg["role"] == "assistant":
             chat_text += f"面试官提问：{msg['content']}\n"
 
-    kb_hits = retrieve_kb(job_type, chat_text, top_k=4, max_chars=1000)
+    kb_hits = retrieve_kb(job_type, chat_text, top_k=3, max_chars=700)
     kb_text = "\n\n".join(f"[{h['source']}]\n{h['text']}" for h in kb_hits)
 
     job_name = "Java 后端开发工程师" if job_type == "java_backend" else "Web 前端开发工程师"
@@ -477,6 +594,7 @@ async def generate_report(session_id: str, user_id: int = None, job_type: str = 
         if lang == "en"
         else "highlights、weaknesses、suggestions 中的文字请使用中文输出。"
     )
+    resume_section = f"\n候选人简历摘要：\n{resume_text[:1500]}\n" if resume_text else ""
 
     report_prompt = f"""你是一个资深的HR和技术专家。请根据以下{job_name}（{style_desc}）面试对话记录，对候选人进行多维度评估。
 必须参考岗位知识库和优秀回答范例，评分要客观、建议要具体可执行。
@@ -498,7 +616,7 @@ async def generate_report(session_id: str, user_id: int = None, job_type: str = 
 
 岗位知识库参考：
 {kb_text}
-
+{resume_section}
 面试记录如下：
 {chat_text}
 """
@@ -514,20 +632,20 @@ async def generate_report(session_id: str, user_id: int = None, job_type: str = 
         print("正在生成评估报告...")
         try:
             response = client.chat.completions.create(
-                model="qwen-flash",
+                model="qwen-turbo",
                 messages=[{"role": "user", "content": report_prompt}],
                 temperature=0.5,
-                max_tokens=600
+                max_tokens=550
             )
         except Exception as e:
             if "429" in str(e):
-                print("report 触发限流，等待 3 秒后自动重试...")
-                time.sleep(3)
+                print("report 触发限流，等待 2 秒后自动重试...")
+                time.sleep(2)
                 response = client.chat.completions.create(
-                    model="qwen-turbo",
+                    model="qwen-flash",
                     messages=[{"role": "user", "content": report_prompt}],
                     temperature=0.5,
-                    max_tokens=600
+                    max_tokens=550
                 )
             else:
                 raise e
