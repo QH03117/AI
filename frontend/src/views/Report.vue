@@ -40,6 +40,26 @@
     <div class="report-container" v-if="report">
       <h1 class="report-title">{{ t.title }}</h1>
 
+
+      <div class="report-config-bar" v-if="sessionMeta">
+        <span class="config-pill" v-if="sessionMeta.jobLabel || sessionMeta.job">
+          {{ sessionMeta.jobLabel || (sessionMeta.job === 'java_backend' ? (isEnglish ? 'Java Backend' : 'Java 后端工程师') : (isEnglish ? 'Web Frontend' : 'Web 前端工程师')) }}
+        </span>
+        <span class="config-pill" v-if="sessionMeta.mode">
+          {{ sessionMeta.mode === 'full_mock' ? (isEnglish ? '🎯 Full Mock' : '🎯 完全模拟面试') : (isEnglish ? '♾️ Infinite' : '♾️ 无限模式') }}
+        </span>
+        <span class="config-pill" v-if="sessionMeta.style">
+          {{ sessionMeta.style === 'strict' ? (isEnglish ? '😤 Strict' : '😤 严厉模式') : (isEnglish ? '🙂 Normal' : '🙂 正常模式') }}
+        </span>
+        <span class="config-pill" v-if="sessionMeta.resumeName">
+          📄 {{ sessionMeta.resumeName }}
+        </span>
+        <span class="config-pill" v-if="sessionMeta.createdAt">
+          🕒 {{ formatMetaTime(sessionMeta.createdAt) }}
+        </span>
+      </div>
+
+
       <div class="top-radar-section">
         <div id="radar-chart" class="chart-box"></div>
 
@@ -89,6 +109,25 @@
           <ul>
             <li v-for="item in report.suggestions" :key="item">{{ item }}</li>
           </ul>
+          </div>
+
+          <div class="section chat-history" v-if="chatMessages.length > 0">
+          <h3>💬 {{ isEnglish ? 'Interview Conversation' : '本次面试对话记录' }}</h3>
+          <div class="chat-list">
+            <div
+              v-for="(msg, idx) in chatMessages"
+              :key="idx"
+              :class="['chat-row', msg.role]"
+            >
+              <div class="chat-avatar">{{ msg.role === 'user' ? '🙋‍♂️' : '🤖' }}</div>
+              <div class="chat-content">
+                <div class="chat-role">
+                  {{ msg.role === 'user' ? (isEnglish ? 'Me' : '我') : (isEnglish ? 'Interviewer' : '面试官') }}
+                </div>
+                <div class="chat-text">{{ msg.content }}</div>
+              </div>
+            </div>  
+          </div>
         </div>
       </div>
 
@@ -114,6 +153,20 @@ const router = useRouter()
 
 const report = ref(null)
 let myChart = null
+
+
+const chatMessages = ref([])
+
+
+const sessionMeta = ref(null)
+const formatMetaTime = (ts) => {
+  if (!ts) return ''
+  if (typeof ts === 'string') return ts
+  const d = new Date(ts)
+  const p = (n) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
+}
+
 
 const isDarkMode = ref(route.query.theme !== 'light')
 const isEnglish = ref(route.query.lang === 'en')
@@ -156,8 +209,22 @@ const toggleLang = () => {
   setTimeout(() => initChart(), 100)
 }
 
+
+
 onMounted(() => {
   const dataStr = localStorage.getItem('interview_report')
+  const sessionStr = localStorage.getItem('interview_report_session')
+  if (sessionStr) {
+    try {
+      const session = JSON.parse(sessionStr)
+      chatMessages.value = session.messages || []
+      sessionMeta.value = session
+    } catch {
+      chatMessages.value = []
+    }
+  }
+
+
   if (dataStr) {
     try {
       report.value = JSON.parse(dataStr)
@@ -848,6 +915,87 @@ const goHome = () => {
   margin-bottom: 20px;
 }
 
+
+.chat-history {
+  grid-column: span 2;
+  border-top: 4px solid #409eff;
+}
+.theme-dark .chat-history {
+  border-top-color: #00f2fe;
+}
+.chat-list {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  max-height: 420px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+.chat-row {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+}
+.chat-row.user {
+  flex-direction: row-reverse;
+}
+.chat-avatar {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  font-size: 16px;
+  background: rgba(255, 255, 255, 0.1);
+}
+.theme-light .chat-avatar {
+  background: #f0f0f0;
+}
+.chat-content {
+  max-width: 78%;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.chat-row.user .chat-content {
+  align-items: flex-end;
+}
+.chat-role {
+  font-size: 12px;
+  opacity: 0.65;
+}
+.chat-text {
+  padding: 10px 14px;
+  border-radius: 14px;
+  font-size: 14px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.theme-dark .chat-row.ai .chat-text {
+  background: rgba(0, 242, 254, 0.1);
+  border: 1px solid rgba(0, 242, 254, 0.25);
+  color: #e0e0e0;
+}
+.theme-dark .chat-row.user .chat-text {
+  background: rgba(255, 8, 68, 0.15);
+  border: 1px solid rgba(255, 8, 68, 0.35);
+  color: #fff;
+}
+.theme-light .chat-row.ai .chat-text {
+  background: #fff5b8;
+  border: 1px solid #ffd166;
+  color: #333;
+}
+.theme-light .chat-row.user .chat-text {
+  background: #a8e6cf;
+  border: 1px solid #4ecdc4;
+  color: #2d3436;
+}
+
+
 @media (max-width: 768px) {
   .dimensions-grid {
     grid-template-columns: repeat(2, 1fr);
@@ -855,11 +1003,37 @@ const goHome = () => {
   .details {
     grid-template-columns: 1fr;
   }
-  .suggestion {
+  .suggestion,
+  .chat-history {
     grid-column: span 1;
   }
   .report-container {
     padding: 24px 20px;
   }
 }
+
+
+.report-config-bar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: -8px;
+}
+.config-pill {
+  font-size: 12px;
+  font-weight: bold;
+  padding: 5px 12px;
+  border-radius: 20px;
+  background: rgba(0, 242, 254, 0.12);
+  border: 1px solid rgba(0, 242, 254, 0.3);
+  color: #00f2fe;
+}
+.theme-light .config-pill {
+  background: #fff5b8;
+  border: 1px solid #ffd166;
+  color: #d68a00;
+}
+
+
 </style>

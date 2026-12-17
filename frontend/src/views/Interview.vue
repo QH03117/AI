@@ -19,13 +19,14 @@
           <button v-if="ttsSupported" class="icon-btn" :class="{ on: voicesOn }" :title="t.voiceSwitch" @click="toggleVoice">
             {{ voicesOn ? '🔊' : '🔇' }}
           </button>
-          <button class="icon-btn" :title="t.history" @click="showSidebar = !showSidebar">📚</button>
+
+
           <button class="icon-btn" :title="t.newChat" @click="startNewConversation">➕</button>
 
           <div v-if="isFullMock" class="timer" :class="{ 'timer-warning': timeLeft <= 60 }">
             <span class="timer-ico">⏱️</span><span>{{ formattedTime }}</span>
           </div>
-          <div v-else class="timer infinite-tag">♾️ {{ t.infiniteTag }}</div>
+          <div v-else class="timer infinite-tag">♾️{{ t.infiniteTag }}</div>
 
           <button class="exit-btn" @click="exitInterview">{{ t.exit }}</button>
         </div>
@@ -34,7 +35,9 @@
       <div class="chat-box" ref="chatBoxRef" @scroll="onChatScroll">
         <div v-for="(msg, idx) in messages" :key="idx" :class="['msg', msg.role]">
           <div v-if="msg.role === 'ai'" class="avatar ai-avatar">{{ isStrict ? '😤' : '🤖' }}</div>
-          <div class="bubble">{{ msg.content }}</div>
+          
+
+          <div class="bubble" v-html="formatText(msg.content)"></div>
           <button
             v-if="msg.role === 'ai' && ttsSupported"
             class="replay-btn"
@@ -56,8 +59,18 @@
         <button v-show="showBottomBtn" class="float-btn" :title="t.backToBottom" @click="scrollToBottom">⬇️</button>
       </div>
 
+      
       <div class="input-area">
-        <input v-model="inputText" @keyup.enter="send" :placeholder="t.inputPlaceholder" :disabled="isLoading || isFinished || timeExpired" />
+        <textarea
+          ref="inputRef"
+          v-model="inputText"
+          rows="1"
+          @input="autoResize"
+          @keydown="onInputKeydown"
+          :placeholder="t.inputPlaceholder"
+          :disabled="isLoading || isFinished || timeExpired"
+        ></textarea>
+
         <button v-if="recognitionSupported" class="mic-btn" :class="{ active: recording }" :title="t.mic" @click="toggleRecognition">🎤</button>
         <button class="send-btn" @click="send" :disabled="isLoading || !inputText.trim() || isFinished || timeExpired">
           {{ isLoading ? '...' : t.send }}
@@ -66,29 +79,14 @@
       </div>
     </div>
 
-    <div class="sidebar-mask" v-if="showSidebar" @click="showSidebar = false"></div>
-    <aside class="sidebar" :class="{ open: showSidebar }">
-      <div class="sidebar-head">
-        <h3>📚 {{ t.history }}</h3>
-        <button class="close-btn" @click="showSidebar = false">✕</button>
-      </div>
-      <button class="new-chat-btn" @click="startNewConversation">➕ {{ t.newChat }}</button>
-      <div class="history-list">
-        <div v-if="!historyList.length" class="empty-history">{{ t.emptyHistory }}</div>
-        <div v-for="item in historyList" :key="item.sessionId" class="history-item">
-          <div class="history-main" @click="loadConversation(item)">
-            <div class="history-title">{{ item.title }}</div>
-            <div class="history-time">{{ formatTime(item.createdAt) }}</div>
-          </div>
-          <button class="del-btn" :title="t.delete" @click="deleteConversation(item.sessionId)">🗑</button>
-        </div>
-      </div>
-    </aside>
+    
+    
   </div>
 </template>
 
+
 <script setup>
-import { ref, onMounted, onUnmounted, computed, nextTick } from 'vue'
+import { ref, onMounted, onUnmounted, computed, nextTick, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import axios from 'axios'
 
@@ -118,14 +116,17 @@ const timeExpired = ref(false)
 const chatBoxRef = ref(null)
 const API_BASE = ''
 
+
+const inputRef = ref(null)
+const MAX_INPUT_HEIGHT = 140
+
 const timeLeft = ref(0)
 let timerInterval = null
 
 const voicesOn = ref(true)
 const recording = ref(false)
-const historyList = ref([])
-const deletedSessions = ref(new Set())
-const showSidebar = ref(false)
+
+
 const showTopBtn = ref(false)
 const showBottomBtn = ref(false)
 const speaking = ref(false)
@@ -137,7 +138,7 @@ const ttsSupported = 'speechSynthesis' in window
 
 let recognition = null
 let typeTimer = null
-const HISTORY_KEY = 'interview_history_v2'
+
 
 const formattedTime = computed(() => {
   const m = Math.floor(timeLeft.value / 60).toString().padStart(2, '0')
@@ -199,6 +200,39 @@ const dict = {
 }
 const t = computed(() => (isEnglish ? dict.en : dict.zh))
 
+
+const escapeHtml = (s) =>
+  String(s)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+const formatText = (text) => {
+  if (!text) return ''
+  return escapeHtml(text)
+    .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+    .replace(/`([^`]+)`/g, '<code>$1</code>')
+    .replace(/\n/g, '<br>')
+}
+
+
+const autoResize = () => {
+  const el = inputRef.value
+  if (!el) return
+  el.style.height = 'auto'
+  el.style.height = Math.min(el.scrollHeight, MAX_INPUT_HEIGHT) + 'px'
+  el.style.overflowY = el.scrollHeight > MAX_INPUT_HEIGHT ? 'auto' : 'hidden'
+}
+const onInputKeydown = (e) => {
+  if (e.key === 'Enter' && !e.shiftKey) {
+    if (e.isComposing || e.keyCode === 229) return
+    e.preventDefault()
+    send()
+  }
+}
+
+
+watch(inputText, () => nextTick(autoResize))
+
 const scrollToBottom = async () => {
   await nextTick()
   if (chatBoxRef.value) chatBoxRef.value.scrollTop = chatBoxRef.value.scrollHeight
@@ -217,6 +251,8 @@ if (ttsSupported) {
   refreshVoices()
   window.speechSynthesis.onvoiceschanged = refreshVoices
 }
+
+
 const pickVoice = () => {
   const list = cachedVoices
   if (!list.length) return null
@@ -224,19 +260,41 @@ const pickVoice = () => {
   const pool = matched.length ? matched : list
   const score = (v) => {
     let s = 0
-    const n = (v.name || '').toLowerCase()
-    if (/yaoyao/.test(n)) s += 30
-    else if (/female|woman|huihui|xiaoxiao|xiaoxuan|xiaoyi|tingting|xiaomei|xiaohan|xiaomo|yunxia|xiaochen|xiaomeng/.test(n)) s += 10
+    const n = `${v.name || ''} ${v.voiceURI || ''}`.toLowerCase()
+    if (/xiaoxiao|晓晓/.test(n)) s += 60
+    else if (/xiaoyi|晓伊/.test(n)) s += 55
+    else if (/xiaohan|xiaomo|xiaoxuan|xiaomeng|晓涵|晓墨/.test(n)) s += 45
+    if (/natural|online|neural/.test(n)) s += 40
+    if (/tingting|meijia|yaoyao|huihui|female|woman/.test(n)) s += 25
+    if (/kangkang|david|mark|zira|desktop/.test(n)) s -= 20
+    if (/^zh-cn/i.test(v.lang)) s += 15
+    if (isEnglish && /^en-us/i.test(v.lang)) s += 10
     return s
   }
   return pool.slice().sort((a, b) => score(b) - score(a))[0]
 }
+
+
+const cleanForSpeech = (text) => {
+  return String(text || '')
+    .replace(/\*\*(.+?)\*\*/g, '$1')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/[#>*_~\-]/g, ' ')
+    .replace(/\n+/g, '，')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+
 const speak = (text) => {
   if (!ttsSupported || !text) return
   window.speechSynthesis.cancel()
-  const utter = new SpeechSynthesisUtterance(text)
+  const plainText = cleanForSpeech(text)
+  const utter = new SpeechSynthesisUtterance(plainText)
   utter.lang = isEnglish ? 'en-US' : 'zh-CN'
-  utter.rate = 1.05
+  utter.rate = 1.35     
+  utter.pitch = 1.05    
+  utter.volume = 1
   const voice = pickVoice()
   if (voice) utter.voice = voice
   const onDone = () => { speaking.value = false; speakingText.value = '' }
@@ -244,8 +302,10 @@ const speak = (text) => {
   utter.onerror = onDone
   window.speechSynthesis.speak(utter)
   speaking.value = true
-  speakingText.value = text
+  speakingText.value = text  
 }
+
+
 const stopSpeak = () => {
   if (ttsSupported) window.speechSynthesis.cancel()
   speaking.value = false
@@ -295,56 +355,52 @@ const typewrite = (fullText, msgIndex) => {
   })
 }
 
-const loadHistory = () => {
-  try { historyList.value = JSON.parse(localStorage.getItem(HISTORY_KEY) || '[]') } catch { historyList.value = [] }
-}
-const persistHistory = () => localStorage.setItem(HISTORY_KEY, JSON.stringify(historyList.value))
-const saveCurrentToHistory = () => {
-  const hasUser = messages.value.some(m => m.role === 'user')
-  if (!hasUser || !sessionId.value || deletedSessions.value.has(sessionId.value)) return
-  const firstUser = messages.value.find(m => m.role === 'user')
-  const title = firstUser ? firstUser.content.slice(0, 20) : t.value.interviewTitle
-  const existing = historyList.value.find(h => h.sessionId === sessionId.value)
-  if (existing) {
-    existing.messages = messages.value.map(m => ({ ...m }))
-    existing.updatedAt = Date.now()
-  } else {
-    historyList.value.unshift({
-      sessionId: sessionId.value,
-      title,
-      messages: messages.value.map(m => ({ ...m })),
-      createdAt: Date.now()
-    })
-  }
-  persistHistory()
-}
-const formatTime = (ts) => {
-  if (!ts) return ''
-  const d = new Date(ts)
-  const hh = String(d.getHours()).padStart(2, '0')
-  const mm = String(d.getMinutes()).padStart(2, '0')
-  return `${d.getMonth() + 1}/${d.getDate()} ${hh}:${mm}`
-}
-const loadConversation = (item) => {
-  saveCurrentToHistory()
-  messages.value = item.messages.map(m => ({ ...m }))
-  sessionId.value = item.sessionId
-  showSidebar.value = false
-  scrollToBottom()
-}
-const deleteConversation = (sid) => {
-  historyList.value = historyList.value.filter(h => h.sessionId !== sid)
-  deletedSessions.value.add(sid)
-  persistHistory()
-  if (sid === sessionId.value) {
-    messages.value = []
-    inputText.value = ''
-    sessionId.value = ''
-    isFinished.value = false
-    stopSpeak()
-    initInterview().catch(() => alert('后端连接失败，请检查服务是否启动！'))
+
+
+const REPORT_RECORDS_KEY = 'interview_report_records_v1'
+const getReportRecords = () => {
+  try {
+    return JSON.parse(localStorage.getItem(REPORT_RECORDS_KEY) || '[]')
+  } catch {
+    return []
   }
 }
+
+
+const saveReportRecord = ({ sid, report, msgs, backendId, createdAt }) => {
+  const key = String(sid || '')
+  const records = getReportRecords()
+  const idx = records.findIndex(r => String(r.sessionId) === key)
+  const existing = idx >= 0 ? records[idx] : null
+
+  const record = {
+    sessionId: key,
+    backendId: backendId || existing?.backendId || '',
+    job,
+    jobLabel: job === 'java_backend' ? 'Java 后端工程师' : 'Web 前端工程师',
+    mode,
+    style: isStrict ? 'strict' : 'normal',
+    resumeName: selectedResume.value?.filename || '',
+    createdAt: existing?.createdAt || createdAt || Date.now(),
+    score: report?.total_score ?? 0,
+    report,
+    messages: msgs
+  }
+
+  if (idx >= 0) records[idx] = record
+  else records.unshift(record)
+
+  localStorage.setItem(REPORT_RECORDS_KEY, JSON.stringify(records))
+  return record
+}
+
+
+const getDialogSnapshot = () => {
+  return messages.value
+    .filter(m => m.content && !m.content.includes('正在生成报告') && !m.content.includes('面试时间到'))
+    .map(m => ({ role: m.role, content: m.content }))
+}
+
 
 const initInterview = async () => {
   const res = await axios.post(`${API_BASE}/api/interview/start`, {
@@ -367,19 +423,83 @@ const initInterview = async () => {
   }
 }
 
+
+const generateReportAndSave = async () => {
+  const user = JSON.parse(localStorage.getItem('current_user') || 'null')
+  const userIdParam = user ? `&user_id=${user.id}` : ''
+
+  const res = await axios.post(
+    `${API_BASE}/api/interview/report?session_id=${sessionId.value}&job_type=${job}${userIdParam}`
+  )
+
+  const report = res.data.report
+  const msgs = getDialogSnapshot()
+  const backendId = res.data?.id || res.data?.report_id || res.data?.report?.id || ''
+  const backendCreatedAt = res.data?.created_at || res.data?.report?.created_at || ''
+
+  localStorage.setItem('interview_report', JSON.stringify(report))
+
+  localStorage.setItem(
+    'interview_report_session',
+    JSON.stringify({
+      sessionId: sessionId.value,
+      backendId,
+      job,
+      jobLabel: job === 'java_backend' ? 'Java 后端工程师' : 'Web 前端工程师',
+      mode,
+      style: isStrict ? 'strict' : 'normal',
+      resumeName: selectedResume.value?.filename || '',
+      messages: msgs,
+      report,
+      createdAt: backendCreatedAt || Date.now()
+    })
+  )
+
+  saveReportRecord({
+    sid: sessionId.value,
+    report,
+    msgs,
+    backendId,
+    createdAt: backendCreatedAt || Date.now()
+  })
+
+  return report
+}
+
+
+
 const startNewConversation = async () => {
-  saveCurrentToHistory()
+  const hasUser = messages.value.some(m => m.role === 'user')
+  if (hasUser && !isFinished.value && sessionId.value) {
+    try {
+      isFinished.value = true
+      stopSpeak()
+      isLoading.value = true
+      await generateReportAndSave()
+    } catch (e) {
+      console.warn('新建对话前生成上一轮报告失败', e)
+    } finally {
+      isLoading.value = false
+    }
+  }
   messages.value = []
   inputText.value = ''
   sessionId.value = ''
   isFinished.value = false
   timeExpired.value = false
   stopSpeak()
-  try { await initInterview() } catch { alert('后端连接失败，请检查服务是否启动！') }
+  try {
+    await initInterview()
+  } catch {
+    alert('后端连接失败，请检查服务是否启动！')
+  }
 }
 
+
 onMounted(async () => {
-  loadHistory()
+
+  
+  nextTick(autoResize)
   try {
     await initInterview()
     if (voicesOn.value) speak(messages.value[0]?.content)
@@ -436,7 +556,8 @@ const send = async () => {
     messages.value.push({ role: 'ai', content: '' })
     const aiIdx = messages.value.length - 1
     await typewrite(reply, aiIdx)
-    saveCurrentToHistory()
+    
+  
     if (voicesOn.value) speak(reply)
 
     if (serverFinished) {
@@ -455,10 +576,11 @@ const send = async () => {
   }
 }
 
+
+
 const finish = async (isTimeOut = false, skipEndingMsg = false) => {
   if (isFinished.value) return
   isFinished.value = true
-  saveCurrentToHistory()
   stopSpeak()
 
   if (!skipEndingMsg) {
@@ -469,12 +591,7 @@ const finish = async (isTimeOut = false, skipEndingMsg = false) => {
 
   isLoading.value = true
   try {
-    const user = JSON.parse(localStorage.getItem('current_user') || 'null')
-    const userIdParam = user ? `&user_id=${user.id}` : ''
-    const res = await axios.post(
-      `${API_BASE}/api/interview/report?session_id=${sessionId.value}&job_type=${job}${userIdParam}`
-    )
-    localStorage.setItem('interview_report', JSON.stringify(res.data.report))
+    await generateReportAndSave()
     setTimeout(() => {
       router.push({
         path: '/report',
@@ -489,15 +606,32 @@ const finish = async (isTimeOut = false, skipEndingMsg = false) => {
   }
 }
 
-const exitInterview = () => {
-  if (confirm(t.value.confirmExit)) {
-    saveCurrentToHistory()
-    router.push({
-      path: '/',
-      query: { theme: isDarkMode ? 'dark' : 'light', lang: isEnglish ? 'en' : 'zh' }
-    })
+
+
+const exitInterview = async () => {
+  if (!confirm(t.value.confirmExit)) return
+
+  const hasUser = messages.value.some(m => m.role === 'user')
+  if (hasUser && !isFinished.value && sessionId.value) {
+    try {
+      isFinished.value = true
+      stopSpeak()
+      isLoading.value = true
+      await generateReportAndSave()
+    } catch (e) {
+      console.warn('退出时生成报告失败', e)
+    } finally {
+      isLoading.value = false
+    }
   }
+
+  router.push({
+    path: '/',
+    query: { theme: isDarkMode ? 'dark' : 'light', lang: isEnglish ? 'en' : 'zh' }
+  })
 }
+
+
 </script>
 
 <style scoped>
@@ -587,12 +721,33 @@ const exitInterview = () => {
 .theme-dark .float-btn { background: rgba(0,0,0,0.4); color: #cfd6dd; }
 .theme-light .float-btn { background: white; color: #666; box-shadow: 0 4px 10px rgba(0,0,0,0.1); }
 
-.input-area { padding: 15px 20px; display: flex; gap: 12px; align-items: center; flex-shrink: 0; }
+
+.input-area { padding: 15px 20px; display: flex; gap: 12px; align-items: flex-end; flex-shrink: 0; }
 .theme-dark .input-area { background: rgba(0, 0, 0, 0.4); border-top: 1px solid rgba(255, 255, 255, 0.05); }
 .theme-light .input-area { background: white; border-top: 1px solid #f0f0f0; }
-.input-area input { flex: 1; padding: 12px 18px; border-radius: 30px; font-size: 14px; outline: none; }
-.theme-dark .input-area input { background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.1); color: #fff; }
-.theme-light .input-area input { background: #f4f7f6; border: 1px solid transparent; color: #333; }
+
+
+.input-area textarea {
+  flex: 1;
+  padding: 12px 18px;
+  border-radius: 20px;
+  font-size: 14px;
+  line-height: 1.5;
+  font-family: inherit;
+  outline: none;
+  resize: none;
+  box-sizing: border-box;
+  min-height: 44px;
+  max-height: 140px;
+  overflow-y: hidden;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.theme-dark .input-area textarea { background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.1); color: #fff; }
+.theme-dark .input-area textarea:focus { border-color: #00f2fe; box-shadow: 0 0 10px rgba(0, 242, 254, 0.2); }
+.theme-dark.strict-mode .input-area textarea:focus { border-color: #ff0844; box-shadow: 0 0 10px rgba(255, 8, 68, 0.3); }
+.theme-light .input-area textarea { background: #f4f7f6; border: 1px solid transparent; color: #333; }
+.theme-light .input-area textarea:focus { background: white; border-color: #FFD166; box-shadow: 0 0 10px rgba(255, 209, 102, 0.2); }
 
 .send-btn, .finish-btn { padding: 12px 20px; border: none; border-radius: 30px; font-size: 14px; font-weight: bold; cursor: pointer; color: #fff; }
 .theme-dark .send-btn { background: linear-gradient(45deg, #00f2fe, #4facfe); }
@@ -607,25 +762,8 @@ button:disabled { opacity: 0.5; cursor: not-allowed; transform: none !important;
 .mic-btn.active { background: #ff0844; border-color: #ff0844; color: #fff; animation: mic-pulse 1.2s infinite; }
 @keyframes mic-pulse { 0% { box-shadow: 0 0 0 0 rgba(255,8,68,0.5); } 100% { box-shadow: 0 0 0 12px rgba(255,8,68,0); } }
 
-.sidebar-mask { position: fixed; inset: 0; background: rgba(0,0,0,0.35); z-index: 9; }
-.sidebar { position: fixed; top: 0; left: 0; height: 100vh; width: 280px; z-index: 10; display: flex; flex-direction: column; transition: transform 0.3s ease; transform: translateX(-100%); }
-.sidebar.open { transform: translateX(0); }
-.theme-dark .sidebar { background: #1f2b38; border-right: 1px solid rgba(0,242,254,0.25); box-shadow: 4px 0 30px rgba(0,0,0,0.4); }
-.theme-light .sidebar { background: #fff; border-right: 1px solid #f0f0f0; }
-.sidebar-head { display: flex; justify-content: space-between; align-items: center; padding: 18px 18px 10px; }
-.sidebar-head h3 { margin: 0; font-size: 16px; }
-.theme-dark .sidebar-head h3 { color: #00f2fe; } .theme-light .sidebar-head h3 { color: #FF6B6B; }
-.close-btn { background: transparent; border: none; cursor: pointer; font-size: 16px; opacity: 0.7; }
-.new-chat-btn { margin: 0 18px 12px; padding: 10px; border-radius: 12px; cursor: pointer; font-size: 14px; }
-.theme-dark .new-chat-btn { background: rgba(0,242,254,0.1); color: #00f2fe; border: 1px solid rgba(0,242,254,0.3); }
-.theme-light .new-chat-btn { background: #FFF5B8; color: #d68a00; border: 1px solid #FFD166; }
-.history-list { flex: 1; overflow-y: auto; padding: 0 12px 16px; }
-.empty-history { text-align: center; font-size: 13px; opacity: 0.5; padding: 30px 0; }
-.history-item { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-radius: 12px; margin-bottom: 8px; }
-.theme-dark .history-item { background: rgba(255,255,255,0.08); } .theme-light .history-item { background: #f7f9f8; }
-.history-main { flex: 1; min-width: 0; cursor: pointer; }
-.history-title { font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.theme-dark .history-title { color: #e8eef2; } .theme-light .history-title { color: #333; }
-.history-time { font-size: 12px; margin-top: 3px; opacity: 0.65; }
-.del-btn { background: transparent; border: none; cursor: pointer; font-size: 14px; opacity: 0.6; }
+
+.bubble :deep(strong) {
+  font-weight: 700;
+}
 </style>

@@ -122,7 +122,22 @@
         <h2 class="modal-title">📄 {{ t.resumeModalTitle }}</h2>
         <p class="modal-subtitle">{{ t.resumeModalSubtitle }}</p>
 
-        <input type="file" accept=".txt,.md,.pdf,.docx" multiple class="file-input" @change="onResumeFilesChange" />
+
+
+        <label for="resume-file-upload" class="upload-trigger">
+          <span class="upload-text-bold">选择文件</span>
+          <span class="upload-sub">支持 .txt / .md / .pdf / .docx，可多选</span>
+          <input
+            id="resume-file-upload"
+            type="file"
+            accept=".txt,.md,.pdf,.docx"
+            multiple
+            class="file-input-hidden"
+            @change="onResumeFilesChange"
+          />
+        </label>
+
+
         <div v-if="resumeUploading" class="resume-status">{{ t.uploading }}</div>
         <div v-if="resumeUploadError" class="resume-status err">{{ resumeUploadError }}</div>
 
@@ -168,15 +183,46 @@
       <div class="modal-card history-modal" :class="isDarkMode ? 'modal-dark' : 'modal-light'">
         <h2 class="modal-title">📜 {{ t.historyTitle }}</h2>
         <p class="modal-subtitle">{{ currentUser?.username }} {{ t.historySubtitle }}</p>
+        
+
         <div class="history-list" v-if="historyList.length > 0">
-          <div class="history-item" v-for="item in historyList" :key="item.id" @click="viewHistoryReport(item)">
-            <div class="history-info">
-              <span class="history-job">{{ item.job_type === 'java_backend' ? t.javaTitle : t.webTitle }}</span>
+          <div
+            class="history-item"
+            v-for="item in historyList"
+            :key="item.session_id || item.sessionId || item.id"
+            @click="viewHistoryReport(item)"
+          >
+
+
+              <div class="history-info">
+              <span class="history-job">{{ (item.job_type || item.job) === 'java_backend' ? t.javaTitle : t.webTitle }}</span>
+              <div class="history-tags">
+                <span class="config-tag" v-if="item.mode">
+                  {{ item.mode === 'full_mock' ? '🎯 完全模拟' : '♾️ 无限模式' }}
+                </span>
+                <span class="config-tag" v-if="item.style">
+                  {{ item.style === 'strict' ? '😤 严厉' : '🙂 正常' }}
+                </span>
+                <span class="config-tag" v-if="item.resumeName">
+                  📄 {{ item.resumeName }}
+                </span>
+              </div>
               <span class="history-time">{{ item.created_at }}</span>
             </div>
-            <div class="history-score">{{ item.total_score }} <small>{{ t.points }}</small></div>
+
+
+            <div class="history-right">
+              <div class="history-score">{{ item.total_score }} <small>{{ t.points }}</small></div>
+              <button
+                class="report-del-btn"
+                :title="isEnglish ? 'Delete' : '删除'"
+                @click.stop="deleteHistoryReport(item)"
+              >🗑</button>
+            </div>
           </div>
         </div>
+
+
         <div v-else class="history-empty">{{ t.historyEmpty }}</div>
         <div class="modal-actions" style="margin-top: 20px;">
           <button class="btn-cancel" style="flex:1" @click="showHistoryModal = false">{{ t.closeBtn }}</button>
@@ -432,27 +478,318 @@ const deleteResume = (id) => {
   persistResumes()
 }
 
+const REPORT_RECORDS_KEY = 'interview_report_records_v1'
+const DELETED_REPORTS_KEY = 'interview_deleted_report_ids'
+
+const getDeletedIds = () => {
+  try {
+    return new Set(JSON.parse(localStorage.getItem(DELETED_REPORTS_KEY) || '[]'))
+  } catch {
+    return new Set()
+  }
+}
+
+const formatDateTime = (ts) => {
+  if (!ts) return ''
+  if (typeof ts === 'string') return ts
+  const d = new Date(ts)
+  const p = (n) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
+}
+
+
+
+const parseTimeMs = (ts) => {
+  if (!ts) return 0
+  if (typeof ts === 'number') return ts
+  const s = String(ts).trim()
+  if (!s) return 0
+  if (/^\d{10,13}$/.test(s)) {
+    const n = Number(s)
+    return s.length === 10 ? n * 1000 : n
+  }
+  const t = new Date(s.replace(' ', 'T')).getTime()
+  return Number.isNaN(t) ? 0 : t
+}
+
+const getRemoteSid = (item) => {
+  return (
+    item.session_id ||
+    item.sessionId ||
+    item.report?.session_id ||
+    item.report?.sessionId ||
+    ''
+  )
+}
+
+const buildMergedItem = (remoteItem, localRecord) => {
+  const local = localRecord || {}
+  const reportObj = remoteItem.report || local.report || null
+
+  const remoteMsgs = Array.isArray(remoteItem.messages) ? remoteItem.messages : []
+  const localMsgs = Array.isArray(local.messages) ? local.messages : []
+  const messages = remoteMsgs.length > 0 ? remoteMsgs : localMsgs
+
+  const jobType = remoteItem.job_type || remoteItem.job || local.job || 'java_backend'
+  const remoteTimeStr = remoteItem.created_at || ''
+  const localTimeStr = local.createdAt ? formatDateTime(local.createdAt) : ''
+  const displayTime = remoteTimeStr || localTimeStr || ''
+
+  const sid = getRemoteSid(remoteItem) || local.sessionId || remoteItem.id
+
+  return {
+    ...remoteItem,
+    id: remoteItem.id || local.backendId || local.sessionId || sid,
+    session_id: sid,
+    sessionId: local.sessionId || sid,
+    job_type: jobType,
+    jobLabel: remoteItem.jobLabel || local.jobLabel || '',
+    mode: remoteItem.mode || local.mode || '',
+    style: remoteItem.style || local.style || '',
+    resumeName: remoteItem.resumeName || local.resumeName || '',
+    createdAt: local.createdAt || parseTimeMs(remoteItem.created_at) || Date.now(),
+    created_at: displayTime,
+    total_score: remoteItem.total_score ?? reportObj?.total_score ?? local.score ?? 0,
+    report: reportObj,
+    messages
+  }
+}
+
+const buildLocalOnlyItem = (r) => {
+  return {
+    id: r.backendId || r.sessionId,
+    session_id: r.sessionId,
+    sessionId: r.sessionId,
+    job_type: r.job,
+    jobLabel: r.jobLabel || '',
+    mode: r.mode || '',
+    style: r.style || '',
+    resumeName: r.resumeName || '',
+    createdAt: r.createdAt || Date.now(),
+    created_at: formatDateTime(r.createdAt),
+    total_score: r.score ?? r.report?.total_score ?? 0,
+    report: r.report,
+    messages: r.messages || []
+  }
+}
+
 const openHistoryCard = async () => {
   if (!currentUser.value) {
     alert(t.value.needLogin)
     openAuthModal('login')
     return
   }
+
+  let remoteReports = []
   try {
     const res = await axios.get(`${API_BASE}/api/reports/${currentUser.value.id}`)
-    historyList.value = res.data.reports || []
-    showHistoryModal.value = true
+    remoteReports = res.data.reports || []
   } catch {
-    alert(isEnglish.value ? 'Failed to load history' : '获取历史记录失败，请检查后端是否启动')
+    // 后端暂时连不上时，仍允许显示本地保存的报告
   }
+
+  let localRecords = []
+  try {
+    localRecords = JSON.parse(localStorage.getItem(REPORT_RECORDS_KEY) || '[]')
+  } catch {
+    localRecords = []
+  }
+
+  // 本地按 sessionId 去重，保留最新
+  const dedupMap = new Map()
+  localRecords.forEach((r) => {
+    const key = String(r.sessionId || r.session_id || r.id || '')
+    if (!key) return
+    const old = dedupMap.get(key)
+    if (!old || (r.createdAt || 0) >= (old.createdAt || 0)) {
+      dedupMap.set(key, r)
+    }
+  })
+  localRecords = Array.from(dedupMap.values())
+  localStorage.setItem(REPORT_RECORDS_KEY, JSON.stringify(localRecords))
+
+  // 本地记录池，用于一对一匹配远程报告
+  const localPool = localRecords.slice()
+  const usedLocalKeys = new Set()
+
+  const findLocalForRemote = (item) => {
+    // 1. session_id 精确匹配
+    const remoteSid = getRemoteSid(item)
+    if (remoteSid) {
+      const idx = localPool.findIndex(
+        (r) => !usedLocalKeys.has(String(r.sessionId)) && String(r.sessionId) === String(remoteSid)
+      )
+      if (idx >= 0) {
+        const r = localPool[idx]
+        usedLocalKeys.add(String(r.sessionId))
+        return r
+      }
+    }
+
+    // 2. backendId 与远程 item.id 精确匹配
+    if (item.id) {
+      const idx = localPool.findIndex(
+        (r) => !usedLocalKeys.has(String(r.sessionId)) && r.backendId && String(r.backendId) === String(item.id)
+      )
+      if (idx >= 0) {
+        const r = localPool[idx]
+        usedLocalKeys.add(String(r.sessionId))
+        return r
+      }
+    }
+
+    // 3. 一对一模糊匹配：同岗位 + 同分数 + 时间最近
+    const remoteJob = item.job_type || item.job
+    const remoteScore = item.total_score ?? item.report?.total_score
+    const remoteTime = parseTimeMs(item.created_at || item.createdAt)
+
+    let best = null
+    let bestDiff = Infinity
+
+    localPool.forEach((r) => {
+      const key = String(r.sessionId || '')
+      if (!key || usedLocalKeys.has(key)) return
+
+      if (remoteJob && r.job && String(r.job) !== String(remoteJob)) return
+      if (remoteScore != null && r.score != null && Number(r.score) !== Number(remoteScore)) return
+
+      const rTime = Number(r.createdAt || 0)
+      if (remoteTime && rTime) {
+        const diff = Math.abs(rTime - remoteTime)
+        // 同一天内的面试报告，允许 12 小时窗口，取时间最接近的
+        if (diff <= 12 * 60 * 60 * 1000 && diff < bestDiff) {
+          bestDiff = diff
+          best = r
+        }
+      }
+    })
+
+    if (best) {
+      usedLocalKeys.add(String(best.sessionId))
+      return best
+    }
+
+    return null
+  }
+
+  const merged = new Map()
+
+  remoteReports.forEach((item) => {
+    const sid = getRemoteSid(item) || item.id
+    if (!sid) return
+    const key = String(sid)
+    if (merged.has(key)) return
+
+    const local = findLocalForRemote(item)
+    merged.set(key, buildMergedItem(item, local))
+  })
+
+  // 没被远程匹配到的本地记录，再补进来
+  localRecords.forEach((r) => {
+    const sid = String(r.sessionId || '')
+    if (!sid || usedLocalKeys.has(sid)) return
+    if (merged.has(sid)) return
+    merged.set(sid, buildLocalOnlyItem(r))
+  })
+
+  const deletedIds = getDeletedIds()
+  const list = Array.from(merged.values()).filter((item) => {
+    const idStr = String(item.session_id || item.sessionId || item.id || '')
+    return !deletedIds.has(idStr)
+  })
+
+  // 按时间倒序，避免合并后的记录跑到底部
+  list.sort((a, b) => parseTimeMs(b.created_at) - parseTimeMs(a.created_at))
+
+  historyList.value = list
+  showHistoryModal.value = true
 }
+
+
+
 const viewHistoryReport = (item) => {
-  localStorage.setItem('interview_report', JSON.stringify(item.report))
+  const sid = item.session_id || item.sessionId || item.id
+  const reportObj = item.report || item
+
+  let messages = Array.isArray(item.messages) ? item.messages : []
+
+  if (!messages.length) {
+    try {
+      const localRecords = JSON.parse(localStorage.getItem(REPORT_RECORDS_KEY) || '[]')
+      const found = localRecords.find((r) => String(r.sessionId) === String(sid))
+      if (found && Array.isArray(found.messages)) messages = found.messages
+    } catch {}
+  }
+
+  if (!messages.length) {
+    try {
+      const existing = JSON.parse(localStorage.getItem('interview_report_session') || 'null')
+      if (
+        existing &&
+        String(existing.sessionId) === String(sid) &&
+        Array.isArray(existing.messages) &&
+        existing.messages.length
+      ) {
+        messages = existing.messages
+      }
+    } catch {}
+  }
+
+  localStorage.setItem('interview_report', JSON.stringify(reportObj))
+  localStorage.setItem(
+    'interview_report_session',
+    JSON.stringify({
+      sessionId: sid,
+      job: item.job_type || item.job,
+      jobLabel: item.jobLabel || '',
+      mode: item.mode || '',
+      style: item.style || '',
+      resumeName: item.resumeName || '',
+      messages,
+      report: reportObj,
+      createdAt: item.createdAt || item.created_at || Date.now()
+    })
+  )
+
+  showHistoryModal.value = false
   router.push({
     path: '/report',
     query: { theme: isDarkMode.value ? 'dark' : 'light', lang: isEnglish.value ? 'en' : 'zh' }
   })
 }
+
+
+
+
+const deleteHistoryReport = async (item) => {
+  const rawSid = item.session_id || item.sessionId || item.id
+  const sid = rawSid != null ? String(rawSid) : ''
+  const ok = confirm(isEnglish.value ? 'Delete this report?' : '确定删除这份历史报告吗？')
+  if (!ok) return
+
+  historyList.value = historyList.value.filter(
+    (x) => String(x.session_id || x.sessionId || x.id || '') !== sid
+  )
+
+  const deletedIds = getDeletedIds()
+  deletedIds.add(sid)
+  localStorage.setItem(DELETED_REPORTS_KEY, JSON.stringify(Array.from(deletedIds)))
+
+  try {
+    const records = JSON.parse(localStorage.getItem(REPORT_RECORDS_KEY) || '[]')
+    localStorage.setItem(
+      REPORT_RECORDS_KEY,
+      JSON.stringify(records.filter((r) => String(r.sessionId || '') !== sid))
+    )
+  } catch {}
+
+  try {
+    if (item.id) await axios.delete(`${API_BASE}/api/reports/${item.id}`)
+  } catch {}
+}
+
+
+
 </script>
 
 <style scoped>
@@ -574,4 +911,254 @@ const viewHistoryReport = (item) => {
 .history-score { font-size: 22px; font-weight: 900; color: #00f2fe; }
 .theme-light .history-score { color: #409EFF; }
 .history-empty { padding: 26px 0; opacity: 0.7; font-size: 14px; }
+
+
+.history-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.report-del-btn {
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  font-size: 15px;
+  opacity: 0.55;
+  padding: 4px;
+  transition: opacity 0.2s, transform 0.2s;
+}
+.report-del-btn:hover {
+  opacity: 1;
+  transform: scale(1.1);
+}
+
+
+.history-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 2px 0;
+}
+.config-tag {
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 10px;
+  background: rgba(0, 242, 254, 0.12);
+  color: #00f2fe;
+  white-space: nowrap;
+}
+.theme-light .config-tag {
+  background: #fff5b8;
+  color: #d68a00;
+}
+
+
+/* ===== 简历管理弹窗统一风格 ===== */
+.resume-modal {
+  width: 460px;
+  background: rgba(27, 39, 53, 0.98);
+  border: 1px solid rgba(0, 242, 254, 0.35);
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.65), 0 0 25px rgba(0, 242, 254, 0.12);
+  color: #ffffff;
+}
+
+.resume-modal .modal-title {
+  color: #ffffff;
+}
+
+.resume-modal .modal-subtitle {
+  color: rgba(255, 255, 255, 0.78);
+}
+
+.upload-trigger {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  padding: 20px 16px;
+  margin: 14px 0;
+  border-radius: 16px;
+  background: rgba(0, 242, 254, 0.08);
+  border: 1px dashed rgba(0, 242, 254, 0.45);
+  cursor: pointer;
+  box-sizing: border-box;
+  transition: all 0.25s ease;
+}
+
+.upload-trigger:hover {
+  background: rgba(0, 242, 254, 0.15);
+  border-color: #00f2fe;
+  box-shadow: 0 0 18px rgba(0, 242, 254, 0.22);
+}
+
+.upload-text-bold {
+  font-size: 16px;
+  font-weight: 800;
+  color: #ffffff;
+  padding-bottom: 3px;
+  border-bottom: 2px solid rgba(255, 255, 255, 0.9);
+  letter-spacing: 0.5px;
+}
+
+.upload-sub {
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.72);
+}
+
+.file-input-hidden {
+  display: none;
+}
+
+.resume-modal .resume-list {
+  max-height: 240px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  text-align: left;
+  margin-top: 8px;
+}
+
+.resume-modal .empty-history {
+  color: rgba(255, 255, 255, 0.88);
+  opacity: 1;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px dashed rgba(255, 255, 255, 0.22);
+  border-radius: 14px;
+  padding: 26px 16px;
+  text-align: center;
+  font-size: 14px;
+}
+
+.resume-modal .resume-item {
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+}
+
+.resume-modal .resume-name {
+  color: #ffffff;
+}
+
+.resume-modal .resume-preview {
+  color: rgba(255, 255, 255, 0.72);
+}
+
+.resume-modal .resume-status {
+  color: #ffffff;
+  margin-top: 4px;
+}
+
+.resume-modal .resume-status.err {
+  color: #ff6b6b;
+}
+
+.resume-modal .del-btn {
+  color: #ffffff;
+  opacity: 0.75;
+}
+
+.resume-modal .del-btn:hover {
+  opacity: 1;
+  color: #ff6b6b;
+}
+
+.resume-modal .btn-cancel {
+  background: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+}
+
+.resume-modal .btn-cancel:hover {
+  background: rgba(255, 255, 255, 0.2);
+}
+
+
+/* ===== 简历管理弹窗：浅色/多巴胺风适配 ===== */
+.theme-light .resume-modal {
+  background: linear-gradient(180deg, #ffffff 0%, #fffdf7 100%);
+  border: 2px solid #FFD166;
+  box-shadow: 0 20px 45px rgba(0, 0, 0, 0.12), 0 0 0 4px rgba(255, 209, 102, 0.35);
+  color: #2D3436;
+}
+
+.theme-light .resume-modal .modal-title {
+  color: #2D3436;
+}
+
+.theme-light .resume-modal .modal-subtitle {
+  color: #777;
+}
+
+.theme-light .resume-modal .upload-trigger {
+  background: #FFF5B8;
+  border: 1.5px dashed #FFD166;
+}
+
+.theme-light .resume-modal .upload-trigger:hover {
+  background: #ffef99;
+  border-color: #f5a623;
+  box-shadow: 0 0 16px rgba(255, 209, 102, 0.45);
+}
+
+.theme-light .resume-modal .upload-text-bold {
+  color: #2D3436;
+  border-bottom: 2px solid #FF6B6B;
+}
+
+.theme-light .resume-modal .upload-sub {
+  color: #7a6a45;
+}
+
+.theme-light .resume-modal .empty-history {
+  color: #555;
+  background: #f4f7f6;
+  border: 1.5px dashed #b2dfdb;
+}
+
+.theme-light .resume-modal .resume-item {
+  background: #f4f7f6;
+  border: 1px solid #e2ebe8;
+  color: #2D3436;
+}
+
+.theme-light .resume-modal .resume-name {
+  color: #2D3436;
+}
+
+.theme-light .resume-modal .resume-preview {
+  color: #666;
+}
+
+.theme-light .resume-modal .resume-status {
+  color: #2D3436;
+}
+
+.theme-light .resume-modal .resume-status.err {
+  color: #ff4d4f;
+}
+
+.theme-light .resume-modal .del-btn {
+  color: #666;
+}
+
+.theme-light .resume-modal .del-btn:hover {
+  color: #ff4d4f;
+}
+
+.theme-light .resume-modal .btn-cancel {
+  background: #f0f0f0;
+  color: #555;
+  border: 1px solid #e2e2e2;
+}
+
+.theme-light .resume-modal .btn-cancel:hover {
+  background: #FF6B6B;
+  color: #ffffff;
+  border-color: #FF6B6B;
+}
+
+
 </style>
