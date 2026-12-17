@@ -34,7 +34,8 @@
       <div class="chat-box" ref="chatBoxRef" @scroll="onChatScroll">
         <div v-for="(msg, idx) in messages" :key="idx" :class="['msg', msg.role]">
           <div v-if="msg.role === 'ai'" class="avatar ai-avatar">{{ isStrict ? '😤' : '🤖' }}</div>
-          <div class="bubble">{{ msg.content }}</div>
+          /* 我改了一下 */
+          <div class="bubble" v-html="formatText(msg.content)"></div>
           <button
             v-if="msg.role === 'ai' && ttsSupported"
             class="replay-btn"
@@ -56,8 +57,18 @@
         <button v-show="showBottomBtn" class="float-btn" :title="t.backToBottom" @click="scrollToBottom">⬇️</button>
       </div>
 
+      
       <div class="input-area">
-        <input v-model="inputText" @keyup.enter="send" :placeholder="t.inputPlaceholder" :disabled="isLoading || isFinished || timeExpired" />
+        <textarea
+          ref="inputRef"
+          v-model="inputText"
+          rows="1"
+          @input="autoResize"
+          @keydown="onInputKeydown"
+          :placeholder="t.inputPlaceholder"
+          :disabled="isLoading || isFinished || timeExpired"
+        ></textarea>
+
         <button v-if="recognitionSupported" class="mic-btn" :class="{ active: recording }" :title="t.mic" @click="toggleRecognition">🎤</button>
         <button class="send-btn" @click="send" :disabled="isLoading || !inputText.trim() || isFinished || timeExpired">
           {{ isLoading ? '...' : t.send }}
@@ -87,8 +98,9 @@
   </div>
 </template>
 
+
 <script setup>
-import { ref, onMounted, onUnmounted, computed, nextTick } from 'vue'
+import { ref, onMounted, onUnmounted, computed, nextTick, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import axios from 'axios'
 
@@ -117,6 +129,10 @@ const isFinished = ref(false)
 const timeExpired = ref(false)
 const chatBoxRef = ref(null)
 const API_BASE = ''
+
+
+const inputRef = ref(null)
+const MAX_INPUT_HEIGHT = 140
 
 const timeLeft = ref(0)
 let timerInterval = null
@@ -198,6 +214,39 @@ const dict = {
   }
 }
 const t = computed(() => (isEnglish ? dict.en : dict.zh))
+
+
+const escapeHtml = (s) =>
+  String(s)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+const formatText = (text) => {
+  if (!text) return ''
+  return escapeHtml(text)
+    .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+    .replace(/`([^`]+)`/g, '<code>$1</code>')
+    .replace(/\n/g, '<br>')
+}
+
+
+const autoResize = () => {
+  const el = inputRef.value
+  if (!el) return
+  el.style.height = 'auto'
+  el.style.height = Math.min(el.scrollHeight, MAX_INPUT_HEIGHT) + 'px'
+  el.style.overflowY = el.scrollHeight > MAX_INPUT_HEIGHT ? 'auto' : 'hidden'
+}
+const onInputKeydown = (e) => {
+  if (e.key === 'Enter' && !e.shiftKey) {
+    if (e.isComposing || e.keyCode === 229) return
+    e.preventDefault()
+    send()
+  }
+}
+
+
+watch(inputText, () => nextTick(autoResize))
 
 const scrollToBottom = async () => {
   await nextTick()
@@ -380,6 +429,8 @@ const startNewConversation = async () => {
 
 onMounted(async () => {
   loadHistory()
+ /* 我改了一下 */
+  nextTick(autoResize)
   try {
     await initInterview()
     if (voicesOn.value) speak(messages.value[0]?.content)
@@ -587,12 +638,33 @@ const exitInterview = () => {
 .theme-dark .float-btn { background: rgba(0,0,0,0.4); color: #cfd6dd; }
 .theme-light .float-btn { background: white; color: #666; box-shadow: 0 4px 10px rgba(0,0,0,0.1); }
 
-.input-area { padding: 15px 20px; display: flex; gap: 12px; align-items: center; flex-shrink: 0; }
+
+.input-area { padding: 15px 20px; display: flex; gap: 12px; align-items: flex-end; flex-shrink: 0; }
 .theme-dark .input-area { background: rgba(0, 0, 0, 0.4); border-top: 1px solid rgba(255, 255, 255, 0.05); }
 .theme-light .input-area { background: white; border-top: 1px solid #f0f0f0; }
-.input-area input { flex: 1; padding: 12px 18px; border-radius: 30px; font-size: 14px; outline: none; }
-.theme-dark .input-area input { background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.1); color: #fff; }
-.theme-light .input-area input { background: #f4f7f6; border: 1px solid transparent; color: #333; }
+
+
+.input-area textarea {
+  flex: 1;
+  padding: 12px 18px;
+  border-radius: 20px;
+  font-size: 14px;
+  line-height: 1.5;
+  font-family: inherit;
+  outline: none;
+  resize: none;
+  box-sizing: border-box;
+  min-height: 44px;
+  max-height: 140px;
+  overflow-y: hidden;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.theme-dark .input-area textarea { background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.1); color: #fff; }
+.theme-dark .input-area textarea:focus { border-color: #00f2fe; box-shadow: 0 0 10px rgba(0, 242, 254, 0.2); }
+.theme-dark.strict-mode .input-area textarea:focus { border-color: #ff0844; box-shadow: 0 0 10px rgba(255, 8, 68, 0.3); }
+.theme-light .input-area textarea { background: #f4f7f6; border: 1px solid transparent; color: #333; }
+.theme-light .input-area textarea:focus { background: white; border-color: #FFD166; box-shadow: 0 0 10px rgba(255, 209, 102, 0.2); }
 
 .send-btn, .finish-btn { padding: 12px 20px; border: none; border-radius: 30px; font-size: 14px; font-weight: bold; cursor: pointer; color: #fff; }
 .theme-dark .send-btn { background: linear-gradient(45deg, #00f2fe, #4facfe); }
