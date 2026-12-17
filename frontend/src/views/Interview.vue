@@ -34,7 +34,8 @@
       <div class="chat-box" ref="chatBoxRef" @scroll="onChatScroll">
         <div v-for="(msg, idx) in messages" :key="idx" :class="['msg', msg.role]">
           <div v-if="msg.role === 'ai'" class="avatar ai-avatar">{{ isStrict ? '😤' : '🤖' }}</div>
-          /* 我改了一下 */
+          
+          
           <div class="bubble" v-html="formatText(msg.content)"></div>
           <button
             v-if="msg.role === 'ai' && ttsSupported"
@@ -429,7 +430,8 @@ const startNewConversation = async () => {
 
 onMounted(async () => {
   loadHistory()
- /* 我改了一下 */
+
+  
   nextTick(autoResize)
   try {
     await initInterview()
