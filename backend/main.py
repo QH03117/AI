@@ -1,6 +1,7 @@
 import os
 import re
 import io
+import sys
 import json
 import time
 import random
@@ -21,11 +22,9 @@ from dotenv import load_dotenv
 # ================= 路径与初始化 =================
 BACKEND_DIR = Path(__file__).resolve().parent
 AI_ROOT = BACKEND_DIR.parent
-
 load_dotenv(dotenv_path=BACKEND_DIR / ".env")
 
 app = FastAPI(title="AI模拟面试后端")
-
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -66,16 +65,33 @@ def load_kb_docs():
             for name in ("answer_examples.md", "key_points.md", "tech_stack.md"):
                 p = job_dir / name
                 if p.is_file():
-                    docs.append({"source": f"{job_code}/{name}", "text": p.read_text(encoding="utf-8")})
+                    docs.append({
+                        "source": f"{job_code}/{name}",
+                        "text": p.read_text(encoding="utf-8")
+                    })
         KB_DOCS[job_code] = docs
     print(f"[KB] 知识库岗位加载: { {k: len(v) for k, v in KB_DOCS.items()} }")
 
 
 load_kb_docs()
 
+# ================= 接入队友 RAG =================
+KB_ROOT = AI_ROOT / "knowledge_base"
+if str(KB_ROOT) not in sys.path:
+    sys.path.insert(0, str(KB_ROOT))
+
+try:
+    from rag.retriever import KnowledgeRetriever
+    retriever = KnowledgeRetriever()
+    print(f"[RAG] 已加载检索单元: {len(retriever.chunks)}")
+except Exception as e:
+    retriever = None
+    print(f"[RAG] 加载失败，使用内置检索兜底: {e}")
+
 RESUME_STORE = {}
 
 
+# ================= 内置检索（兜底） =================
 def tokenize(text: str):
     text = text.lower()
     words = re.findall(r"[a-zA-Z0-9_]+", text)
@@ -91,10 +107,10 @@ def retrieve_kb(job_code: str, query: str, top_k: int = 2, max_chars: int = 600)
     q_tokens = tokenize(query)
     if not q_tokens:
         return []
+
     scored = []
     for doc in docs:
-        text = doc["text"]
-        raw_chunks = re.split(r"\n(?=##\s)", text)
+        raw_chunks = re.split(r"\n(?=##\s)", doc["text"])
         chunks = []
         for c in raw_chunks:
             c = c.strip()
@@ -106,14 +122,12 @@ def retrieve_kb(job_code: str, query: str, top_k: int = 2, max_chars: int = 600)
                 for i in range(0, len(c), 600):
                     chunks.append(c[i:i + 600])
         for idx, chunk in enumerate(chunks):
-            c_tokens = tokenize(chunk)
-            overlap = len(q_tokens & c_tokens)
+            overlap = len(q_tokens & tokenize(chunk))
             if overlap > 0:
                 scored.append((overlap, doc["source"], idx, chunk))
+
     scored.sort(key=lambda x: x[0], reverse=True)
-    result = []
-    used = set()
-    total = 0
+    result, used, total = [], set(), 0
     for score, source, idx, chunk in scored:
         key = (source, idx)
         if key in used:
@@ -127,6 +141,32 @@ def retrieve_kb(job_code: str, query: str, top_k: int = 2, max_chars: int = 600)
     return result
 
 
+def get_kb_context(job_code: str, query: str, top_k: int = 2) -> str:
+    if retriever is not None:
+        try:
+            hits = retriever.search(query, job_type=job_code, top_k=top_k)
+            return retriever.build_context(hits, max_items=top_k)
+        except Exception as e:
+            print(f"[RAG] 检索失败，回退内置检索: {e}")
+
+    kb_hits = retrieve_kb(job_code, query, top_k=top_k, max_chars=600)
+    return "\n\n".join(f"[{h['source']}]\n{h['text']}" for h in kb_hits)
+
+
+# ================= 难度与题库抽取 =================
+def normalize_difficulty(val: str) -> str:
+    v = (val or "").strip().lower()
+    if v in ("", "any", "all", "不限", "随机", "random"):
+        return ""
+    if v in ("初级", "junior", "primary", "easy", "基础"):
+        return "初级"
+    if v in ("中级", "intermediate", "middle", "medium"):
+        return "中级"
+    if v in ("高级", "senior", "advanced", "hard"):
+        return "高级"
+    return ""
+
+
 def get_job_questions(job_code: str):
     for job in QUESTION_BANK.get("jobs", []):
         if job.get("job_code") == job_code:
@@ -134,15 +174,20 @@ def get_job_questions(job_code: str):
     return []
 
 
-def pick_reference_questions(job_code: str, count: int = 6):
+def pick_reference_questions(job_code: str, count: int = 6, difficulty: str = ""):
     qs = get_job_questions(job_code)
     if not qs:
         return []
+
+    target = normalize_difficulty(difficulty)
+    primary_qs = [q for q in qs if q.get("difficulty") == target] if target else qs[:]
+
     buckets = {"technical": [], "project": [], "scenario": [], "behavioral": []}
-    for q in qs:
+    for q in primary_qs:
         buckets.setdefault(q.get("category", "technical"), []).append(q)
     for b in buckets.values():
         random.shuffle(b)
+
     picked = []
     order = ["technical", "project", "scenario", "behavioral"]
     while len(picked) < count:
@@ -153,13 +198,27 @@ def pick_reference_questions(job_code: str, count: int = 6):
                 progressed = True
         if not progressed:
             break
+
+    if len(picked) < count:
+        used_ids = {q.get("id") for q in picked}
+        rest = [q for q in qs if q.get("id") not in used_ids]
+        if target:
+            rest.sort(key=lambda q: 0 if q.get("difficulty") == target else 1)
+        random.shuffle(rest)
+        for q in rest:
+            picked.append(q)
+            if len(picked) >= count:
+                break
+
     random.shuffle(picked)
-    return picked
+    return picked[:count]
 
 
+# ================= 简历解析 =================
 def extract_resume_text(filename: str, data: bytes) -> str:
     name = (filename or "").lower()
     ext = name.rsplit(".", 1)[-1] if "." in name else ""
+
     if ext in ("txt", "md", "csv", "json", ""):
         for enc in ("utf-8", "gbk", "gb18030", "latin-1"):
             try:
@@ -167,6 +226,7 @@ def extract_resume_text(filename: str, data: bytes) -> str:
             except Exception:
                 continue
         return data.decode("utf-8", errors="ignore")
+
     if ext == "pdf":
         try:
             try:
@@ -176,14 +236,22 @@ def extract_resume_text(filename: str, data: bytes) -> str:
             reader = PdfReader(io.BytesIO(data))
             return "\n".join((p.extract_text() or "") for p in reader.pages)
         except Exception as e:
-            raise HTTPException(status_code=400, detail=f"PDF解析失败，请先 pip install pypdf，或改用 txt/粘贴文本。{e}")
+            raise HTTPException(
+                status_code=400,
+                detail=f"PDF解析失败，请先 pip install pypdf，或改用 txt/粘贴文本。{e}"
+            )
+
     if ext == "docx":
         try:
             import docx
             doc = docx.Document(io.BytesIO(data))
             return "\n".join(p.text for p in doc.paragraphs if p.text)
         except Exception as e:
-            raise HTTPException(status_code=400, detail=f"DOCX解析失败，请先 pip install python-docx，或改用 txt/粘贴文本。{e}")
+            raise HTTPException(
+                status_code=400,
+                detail=f"DOCX解析失败，请先 pip install python-docx，或改用 txt/粘贴文本。{e}"
+            )
+
     for enc in ("utf-8", "gbk", "latin-1"):
         try:
             return data.decode(enc)
@@ -193,9 +261,14 @@ def extract_resume_text(filename: str, data: bytes) -> str:
 
 
 # ================= 数据库 =================
+def hash_pwd(pwd: str):
+    return hashlib.sha256(pwd.encode()).hexdigest()
+
+
 def init_db():
     conn = sqlite3.connect("interview.db")
     cursor = conn.cursor()
+
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS messages (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -220,9 +293,22 @@ def init_db():
             job_type TEXT,
             total_score INTEGER,
             report_json TEXT,
-            created_at TEXT
+            created_at TEXT,
+            difficulty TEXT DEFAULT ''
         )
     """)
+
+    cursor.execute("PRAGMA table_info(reports)")
+    cols = [r[1] for r in cursor.fetchall()]
+    if "difficulty" not in cols:
+        cursor.execute("ALTER TABLE reports ADD COLUMN difficulty TEXT DEFAULT ''")
+
+    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    cursor.execute(
+        "INSERT OR IGNORE INTO users (id, username, password_hash, created_at) VALUES (1, 'guest', ?, ?)",
+        (hash_pwd("guest"), now)
+    )
+
     conn.commit()
     conn.close()
 
@@ -230,14 +316,13 @@ def init_db():
 init_db()
 
 
-def hash_pwd(pwd: str):
-    return hashlib.sha256(pwd.encode()).hexdigest()
-
-
 def save_message(session_id: str, role: str, content: str):
     conn = sqlite3.connect("interview.db")
     cursor = conn.cursor()
-    cursor.execute("INSERT INTO messages (session_id, role, content) VALUES (?, ?, ?)", (session_id, role, content))
+    cursor.execute(
+        "INSERT INTO messages (session_id, role, content) VALUES (?, ?, ?)",
+        (session_id, role, content)
+    )
     conn.commit()
     conn.close()
 
@@ -245,17 +330,22 @@ def save_message(session_id: str, role: str, content: str):
 def get_history(session_id: str):
     conn = sqlite3.connect("interview.db")
     cursor = conn.cursor()
-    cursor.execute("SELECT role, content FROM messages WHERE session_id = ? ORDER BY id ASC", (session_id,))
+    cursor.execute(
+        "SELECT role, content FROM messages WHERE session_id = ? ORDER BY id ASC",
+        (session_id,)
+    )
     rows = cursor.fetchall()
     conn.close()
-    return [{"role": row[0], "content": row[1]} for row in rows]
+    return [{"role": r[0], "content": r[1]} for r in rows]
 
 
+# ================= 请求模型 =================
 class StartRequest(BaseModel):
     job_type: str = "java_backend"
     style: str = "normal"
     lang: str = "zh"
-    mode: str = "infinite"       # infinite | full_mock
+    mode: str = "infinite"
+    difficulty: str = ""
     resume_id: str = ""
     resume_text: str = ""
 
@@ -270,6 +360,7 @@ class AuthRequest(BaseModel):
     password: str
 
 
+# ================= 账号接口 =================
 @app.post("/api/auth/register")
 async def register(req: AuthRequest):
     username = req.username.strip()
@@ -282,8 +373,10 @@ async def register(req: AuthRequest):
         conn.close()
         raise HTTPException(status_code=400, detail="用户名已存在")
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    cursor.execute("INSERT INTO users (username, password_hash, created_at) VALUES (?, ?, ?)",
-                   (username, hash_pwd(req.password), now))
+    cursor.execute(
+        "INSERT INTO users (username, password_hash, created_at) VALUES (?, ?, ?)",
+        (username, hash_pwd(req.password), now)
+    )
     user_id = cursor.lastrowid
     conn.commit()
     conn.close()
@@ -295,7 +388,10 @@ async def login(req: AuthRequest):
     username = req.username.strip()
     conn = sqlite3.connect("interview.db")
     cursor = conn.cursor()
-    cursor.execute("SELECT id, username, password_hash FROM users WHERE username = ?", (username,))
+    cursor.execute(
+        "SELECT id, username, password_hash FROM users WHERE username = ?",
+        (username,)
+    )
     row = cursor.fetchone()
     conn.close()
     if not row or row[2] != hash_pwd(req.password):
@@ -303,6 +399,7 @@ async def login(req: AuthRequest):
     return {"message": "登录成功", "user": {"id": row[0], "username": row[1]}}
 
 
+# ================= 简历上传 =================
 @app.post("/api/interview/upload-resume")
 async def upload_resume(file: UploadFile = File(...)):
     data = await file.read()
@@ -323,6 +420,7 @@ async def upload_resume(file: UploadFile = File(...)):
     }
 
 
+# ================= 开始面试 =================
 @app.post("/api/interview/start")
 async def start_interview(request: StartRequest):
     session_id = str(uuid.uuid4())
@@ -330,8 +428,8 @@ async def start_interview(request: StartRequest):
     style = request.style if request.style in ("normal", "strict") else "normal"
     lang = request.lang if request.lang in ("zh", "en") else "zh"
     mode = request.mode if request.mode in ("infinite", "full_mock") else "infinite"
+    difficulty = normalize_difficulty(request.difficulty)
 
-    # 简历文本
     resume_text = ""
     if request.resume_id and request.resume_id in RESUME_STORE:
         resume_text = RESUME_STORE[request.resume_id]["text"]
@@ -348,62 +446,94 @@ async def start_interview(request: StartRequest):
 
     start_time = time.time()
 
-    ref_questions = pick_reference_questions(job_type, 6 if mode == "full_mock" else 5)
+    ref_questions = pick_reference_questions(
+        job_type,
+        6 if mode == "full_mock" else 5,
+        difficulty
+    )
     q_lines = [
         f"- [{q.get('category')}/{q.get('difficulty')}] {q.get('question')} | 考点：{q.get('points')}"
         for q in ref_questions
     ]
     q_text = "\n".join(q_lines)
 
-    kb_hits = retrieve_kb(job_type, f"{job_type} 核心技术栈 常见面试考点 优秀回答范例", top_k=2, max_chars=600)
-    kb_text = "\n\n".join(f"[{h['source']}]\n{h['text']}" for h in kb_hits)
+    kb_text = get_kb_context(
+        job_type,
+        f"{job_type} 核心技术栈 常见面试考点 优秀回答范例 {difficulty}",
+        top_k=2
+    )
 
-    lang_rule = "请全程使用英文提问和追问。" if lang == "en" else "请使用中文提问和追问。"
-
-    if mode == "full_mock":
+    if lang == "en":
         mode_rule = (
-            f"本次为「全真模拟面试」：计划总时长约 {duration_minutes} 分钟，最多提问 {target_questions} 个问题（含追问）。"
-            "每次只问一个问题。达到目标问题数或时间后，在候选人回答完当前问题后，不要再提出新问题，直接输出简短结束语并结束面试。"
+            f"This is a Full Mock Interview: total duration about {duration_minutes} minutes, at most {target_questions} questions including follow-ups. Ask one question at a time. When the target count or time is reached, after the candidate answers the current question, do NOT ask more questions; output a brief closing sentence and end."
+            if mode == "full_mock"
+            else "This is Infinite Mode: no time or question limit. Keep following up until the candidate explicitly asks to end."
         )
-    else:
-        mode_rule = "本次为「无限模式」：没有时长和题量限制，请根据候选人的回答持续追问，直到候选人明确要求结束。"
-
-    resume_rule = ""
-    if resume_text:
-        resume_rule = f"""
-候选人上传了简历，请优先结合简历中的项目、技术栈和经历进行针对性提问和深挖，不要只问通用题。简历摘要：
-{resume_text}
-"""
-
-    if style == "strict":
-        system_prompt = f"""你是一个极其严厉、高压、快节奏的{job_type}岗位资深面试官。
-要求：
-1. 语气冷静严肃，不轻易夸奖；候选人回答模糊、背模板或过于浅显时直接指出并深挖底层原理。
-2. 优先围绕下列随机题库和考点提问、追问，每次只问一个问题，不要长篇大论：
+        diff_rule = f"The interview difficulty is '{difficulty}'. Focus on questions of this difficulty." if difficulty else ""
+        resume_rule = f"Candidate resume summary:\n{resume_text}" if resume_text else ""
+        style_rule = (
+            "You are an extremely strict, high-pressure, fast-paced senior interviewer. Do not praise easily; if answers are vague or memorized, point it out and dig into fundamentals."
+            if style == "strict"
+            else "You are a strict but friendly interviewer. Follow up based on the candidate's answers and dig into fundamentals; give hints when needed."
+        )
+        system_prompt = f"""{style_rule}
+Target role: {job_type}.
+CRITICAL: You MUST conduct the entire interview in English. Always reply in English only. Do not output Chinese.
+Randomly selected question bank:
 {q_text}
-3. 可参考岗位知识库考点：
+
+Knowledge reference:
 {kb_text}
-4. {lang_rule}
-5. {mode_rule}
+
+{mode_rule}
+{diff_rule}
 {resume_rule}
-6. 候选人明确表示结束时结束对话。"""
-        welcome_msg = "我是本次面试官。时间有限，请直接开始自我介绍，重点讲技术栈和核心项目。"
+Ask only one question at a time. When the candidate says end/bye, end the interview."""
+
+        if style == "strict":
+            welcome_msg = "I am today's interviewer. Time is limited; please introduce yourself, focusing on your tech stack and core projects."
+        else:
+            welcome_msg = "Hello, I am today's interviewer. Please briefly introduce yourself."
         if resume_text:
-            welcome_msg = "我是本次面试官。我看到你上传了简历，请先结合简历简要介绍你自己和最有代表性的项目。"
+            welcome_msg = "I am today's interviewer. I see you uploaded a resume. Please briefly introduce yourself and your most representative project."
     else:
-        system_prompt = f"""你是一个严格但友善的{job_type}岗位面试官。
+        mode_rule = (
+            f"本次为全真模拟面试：计划总时长约 {duration_minutes} 分钟，最多提问 {target_questions} 个问题（含追问）。每次只问一个问题。达到目标问题数或时间后，在候选人回答完当前问题后，不要再提出新问题，直接输出简短结束语并结束面试。"
+            if mode == "full_mock"
+            else "本次为无限模式：没有时长和题量限制，请根据候选人的回答持续追问，直到候选人明确要求结束。"
+        )
+        diff_rule = f"本次面试难度为「{difficulty}」，请优先围绕该难度的题目提问和追问。" if difficulty else "本次面试难度不限。"
+        resume_rule = f"候选人上传了简历，请优先结合简历中的项目、技术栈和经历进行针对性提问和深挖。简历摘要：\n{resume_text}" if resume_text else ""
+
+        if style == "strict":
+            system_prompt = f"""你是一个极其严厉、高压、快节奏的{job_type}岗位资深面试官。
+要求：
+1. 语气冷静严肃，不轻易夸奖；候选人回答模糊、背模板时直接指出并深挖底层原理。
+2. 优先围绕下列随机题库和考点提问、追问，每次只问一个问题：
+{q_text}
+3. 可参考岗位知识库：
+{kb_text}
+4. 请使用中文提问和追问。
+5. {mode_rule}
+6. {diff_rule}
+{resume_rule}
+7. 候选人明确表示结束时结束对话。"""
+            welcome_msg = "我是本次面试官。时间有限，请直接开始自我介绍，重点讲技术栈和核心项目。"
+        else:
+            system_prompt = f"""你是一个严格但友善的{job_type}岗位面试官。
 请围绕下列随机岗位题库和考点进行提问和追问，根据候选人回答深挖底层原理；回答不好时适当提示。
-每次只问一个问题，不要长篇大论：
+每次只问一个问题：
 {q_text}
 
 可参考岗位知识库：
 {kb_text}
 
-{lang_rule}
+请使用中文提问和追问。
 {mode_rule}
+{diff_rule}
 {resume_rule}
 当候选人明确表示想结束面试时，请结束对话。"""
-        welcome_msg = "你好，我是今天的面试官。请先做一个简单的自我介绍。"
+            welcome_msg = "你好，我是今天的面试官。请先做一个简单的自我介绍。"
         if resume_text:
             welcome_msg = "你好，我是今天的面试官。我看到你上传了简历，请先结合简历简单介绍你自己和最近的项目。"
 
@@ -413,6 +543,7 @@ async def start_interview(request: StartRequest):
         "style": style,
         "lang": lang,
         "mode": mode,
+        "difficulty": difficulty,
         "duration_minutes": duration_minutes,
         "target_questions": target_questions,
         "start_time": start_time,
@@ -425,11 +556,13 @@ async def start_interview(request: StartRequest):
         "session_id": session_id,
         "message": welcome_msg,
         "mode": mode,
+        "difficulty": difficulty,
         "duration_minutes": duration_minutes,
-        "target_questions": target_questions,
+        "target_questions": target_questions
     }
 
 
+# ================= 聊天 =================
 @app.post("/api/interview/chat")
 async def chat(request: ChatRequest):
     history = get_history(request.session_id)
@@ -446,7 +579,6 @@ async def chat(request: ChatRequest):
         or text_lower in ("end", "bye", "goodbye", "finish", "quit")
     )
 
-    # 读取 meta
     meta = {}
     for m in history:
         if m["role"] == "system_meta":
@@ -459,16 +591,18 @@ async def chat(request: ChatRequest):
     job_type = meta.get("job_type", "java_backend")
     lang = meta.get("lang", "zh")
     mode = meta.get("mode", "infinite")
+    difficulty = meta.get("difficulty", "")
     duration_minutes = meta.get("duration_minutes", 0) or 0
     target_questions = meta.get("target_questions", 0) or 0
     start_time = meta.get("start_time", time.time())
-
     user_count = sum(1 for m in history if m["role"] == "user")
 
     if user_end:
-        reply = "好的，今天的面试就到这里。正在为你生成评估报告..."
-        if lang == "en":
-            reply = "Okay, let's end the interview here. I'm generating your evaluation report..."
+        reply = (
+            "Okay, let's end the interview here. Generating your evaluation report..."
+            if lang == "en"
+            else "好的，今天的面试就到这里。正在为你生成评估报告..."
+        )
         return {"reply": reply, "is_finished": True}
 
     if mode == "full_mock":
@@ -482,17 +616,19 @@ async def chat(request: ChatRequest):
                 reply = "本次模拟面试时间/题量已到。你已经完成当前回答，我不再继续提问，正在为你生成评估报告..."
             return {"reply": reply, "is_finished": True}
 
-    # 知识库检索
     last_ai_q = ""
     for m in reversed(history[:-1]):
         if m["role"] == "assistant":
             last_ai_q = m["content"]
             break
-    kb_hits = retrieve_kb(job_type, f"{last_ai_q}\n{request.user_text}", top_k=2, max_chars=600)
-    kb_context = "\n\n".join(f"[{h['source']}]\n{h['text']}" for h in kb_hits)
 
-    llm_messages = []
-    kb_injected = False
+    kb_context = get_kb_context(
+        job_type,
+        f"{last_ai_q}\n{request.user_text}\n{difficulty}",
+        top_k=2
+    )
+
+    llm_messages, kb_injected = [], False
     for m in history:
         if m["role"] == "system":
             content = m["content"]
@@ -506,47 +642,124 @@ async def chat(request: ChatRequest):
     if kb_context and not kb_injected:
         llm_messages.insert(0, {"role": "system", "content": f"【知识库参考】\n{kb_context}"})
 
-    # 对 full_mock 在 Prompt 中提醒剩余题量/时间，避免它自己继续追问超量
+    if difficulty:
+        llm_messages.append({
+            "role": "system",
+            "content": f"当前面试难度为：{difficulty}。请按该难度控制追问深度。"
+        })
+
+    if lang == "en":
+        llm_messages.append({
+            "role": "system",
+            "content": "CRITICAL: You MUST reply strictly in English only. Do not use any Chinese characters."
+        })
+
     if mode == "full_mock":
         remaining = max(0, target_questions - user_count)
         elapsed = time.time() - start_time
         left_min = max(0, int((duration_minutes * 60 - elapsed) // 60))
         llm_messages.append({
             "role": "system",
-            "content": f"当前是第 {user_count} 轮候选人回答。计划最多 {target_questions} 题，剩余约 {remaining} 题；剩余时间约 {left_min} 分钟。请只问一个问题，不要提前结束；若剩余为 0，本轮回答后不再提问。"
+            "content": (
+                f"当前第 {user_count} 轮候选人回答。计划最多 {target_questions} 题，"
+                f"剩余约 {remaining} 题；剩余约 {left_min} 分钟。"
+                "只问一个问题；若剩余为 0，本轮回答后不再提问。"
+            )
         })
 
-    try:
+    def call_llm(msgs):
         try:
-            response = client.chat.completions.create(
+            return client.chat.completions.create(
                 model="qwen-turbo",
-                messages=llm_messages,
+                messages=msgs,
                 temperature=0.7,
                 max_tokens=160
             )
         except Exception as e:
             if "429" in str(e):
-                print("chat 触发限流，等待 2 秒后重试...")
                 time.sleep(2)
-                response = client.chat.completions.create(
+                return client.chat.completions.create(
                     model="qwen-plus",
-                    messages=llm_messages,
+                    messages=msgs,
                     temperature=0.7,
                     max_tokens=160
                 )
-            else:
-                raise e
+            raise
 
+    try:
+        response = call_llm(llm_messages)
         ai_reply = response.choices[0].message.content
+
+        if lang == "en" and re.search(r"[\u4e00-\u9fff]", ai_reply):
+            print("English mode reply contained Chinese, retrying...")
+            retry_msgs = llm_messages + [
+                {"role": "system", "content": "Rewrite strictly in English. No Chinese characters."}
+            ]
+            response = call_llm(retry_msgs)
+            ai_reply = response.choices[0].message.content
+            if re.search(r"[\u4e00-\u9fff]", ai_reply):
+                ai_reply = "Could you please elaborate on your answer in English?"
+
         save_message(request.session_id, "assistant", ai_reply)
         return {"reply": ai_reply, "is_finished": False}
     except Exception as e:
         print(f"大模型调用报错: {e}")
-        return {"reply": "抱歉，我刚刚走神了，你能再说一遍吗？", "is_finished": False}
+        return {
+            "reply": "Sorry, I got distracted. Could you repeat that?" if lang == "en" else "抱歉，我刚刚走神了，你能再说一遍吗？",
+            "is_finished": False
+        }
+
+
+# ================= 报告生成 =================
+def save_report_db(user_id, session_id, job_type, report_data, difficulty):
+    if not user_id:
+        return
+    conn = sqlite3.connect("interview.db")
+    cursor = conn.cursor()
+    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    cursor.execute(
+        "INSERT INTO reports (user_id, session_id, job_type, total_score, report_json, created_at, difficulty) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (
+            user_id,
+            session_id,
+            job_type,
+            int(report_data.get("total_score", 0)),
+            json.dumps(report_data, ensure_ascii=False),
+            now,
+            difficulty
+        )
+    )
+    conn.commit()
+    conn.close()
+
+
+def parse_report(json_str):
+    try:
+        return json.loads(json_str)
+    except json.JSONDecodeError:
+        clean_str = json_str.replace("```json", "").replace("```", "").strip()
+        return json.loads(clean_str)
+
+
+def validate_report(data):
+    if not isinstance(data, dict):
+        return False
+    if "total_score" not in data or "dimensions" not in data:
+        return False
+    dims = data.get("dimensions")
+    if not isinstance(dims, dict):
+        return False
+    for k in ("technical_accuracy", "knowledge_depth", "logic", "job_matching"):
+        if k not in dims:
+            return False
+    for k in ("highlights", "weaknesses", "suggestions"):
+        if not isinstance(data.get(k), list):
+            return False
+    return True
 
 
 @app.post("/api/interview/report")
-async def generate_report(session_id: str, user_id: int = None, job_type: str = "java_backend"):
+async def generate_report(session_id: str, user_id: int = 1, job_type: str = "java_backend"):
     history = get_history(session_id)
     if not history:
         return {"error": "会话不存在"}
@@ -564,7 +777,66 @@ async def generate_report(session_id: str, user_id: int = None, job_type: str = 
     style = meta.get("style", "normal")
     lang = meta.get("lang", "zh")
     mode = meta.get("mode", "infinite")
+    difficulty = meta.get("difficulty", "")
     resume_text = meta.get("resume_text", "")
+
+    raw_user_msgs = [
+        m["content"].strip()
+        for m in history
+        if m["role"] == "user" and m["content"].strip()
+    ]
+    meaningless_tokens = (
+        "不知道", "不会", "不清楚", "没学过", "不了解", "没做过",
+        "pass", "idk", "no idea", "i don't know"
+    )
+    valid_user_msgs = [
+        t for t in raw_user_msgs
+        if len(t) >= 6 and not any(tok in t.lower() for tok in meaningless_tokens)
+    ]
+    total_user_chars = sum(len(t) for t in valid_user_msgs)
+
+    # 完全未回答 / 全是无效回答：确定性给低分，不交给模型发挥
+    if not valid_user_msgs:
+        if lang == "en":
+            report_data = {
+                "total_score": 0 if not raw_user_msgs else 10,
+                "dimensions": {
+                    "technical_accuracy": 0,
+                    "knowledge_depth": 0,
+                    "logic": 0,
+                    "job_matching": 0
+                },
+                "highlights": ["No valid answers provided."],
+                "weaknesses": [
+                    "The candidate did not answer the interview questions or only gave meaningless replies.",
+                    "No project experience or technical details were demonstrated."
+                ],
+                "suggestions": [
+                    "Please answer the interviewer's questions with specific technical details before generating a report.",
+                    "Prepare a concise self-introduction and 1-2 core projects with technical challenges."
+                ]
+            }
+        else:
+            report_data = {
+                "total_score": 0 if not raw_user_msgs else 10,
+                "dimensions": {
+                    "technical_accuracy": 0,
+                    "knowledge_depth": 0,
+                    "logic": 0,
+                    "job_matching": 0
+                },
+                "highlights": ["暂无可评价的有效回答"],
+                "weaknesses": [
+                    "候选人未回答面试问题，或仅给出无意义的简短回复",
+                    "未体现项目经历、技术细节和岗位匹配能力"
+                ],
+                "suggestions": [
+                    "请先针对面试官的问题给出具体、完整的回答后再生成报告",
+                    "准备一段自我介绍和 1-2 个核心项目，梳理技术难点与解决方案"
+                ]
+            }
+        save_report_db(user_id, session_id, job_type, report_data, difficulty)
+        return {"report": report_data, "difficulty": difficulty}
 
     chat_text = ""
     for msg in history:
@@ -573,22 +845,63 @@ async def generate_report(session_id: str, user_id: int = None, job_type: str = 
         elif msg["role"] == "assistant":
             chat_text += f"面试官提问：{msg['content']}\n"
 
-    kb_hits = retrieve_kb(job_type, chat_text, top_k=3, max_chars=700)
-    kb_text = "\n\n".join(f"[{h['source']}]\n{h['text']}" for h in kb_hits)
+    kb_text = get_kb_context(job_type, f"{chat_text}\n{difficulty}", top_k=3)
 
-    job_name = "Java 后端开发工程师" if job_type == "java_backend" else "Web 前端开发工程师"
-    style_desc = "严厉高压面试" if style == "strict" else "正常面试"
-    mode_desc = "全真模拟面试" if mode == "full_mock" else "无限模式"
-    output_lang_rule = (
-        "highlights、weaknesses、suggestions 中的文字请使用英文输出。"
-        if lang == "en"
-        else "highlights、weaknesses、suggestions 中的文字请使用中文输出。"
-    )
-    resume_section = f"\n候选人简历摘要：\n{resume_text[:1500]}\n" if resume_text else ""
+    job_name = "Java Backend Engineer" if job_type == "java_backend" else "Web Frontend Engineer"
+    job_name_zh = "Java 后端开发工程师" if job_type == "java_backend" else "Web 前端开发工程师"
+    style_desc = "Strict high-pressure" if style == "strict" else "Normal"
+    mode_desc = "Full Mock" if mode == "full_mock" else "Infinite"
+    resume_section = f"\nCandidate Resume Summary:\n{resume_text[:1500]}\n" if resume_text else ""
+    resume_section_zh = f"\n候选人简历摘要：\n{resume_text[:1500]}\n" if resume_text else ""
 
-    report_prompt = f"""你是一个资深的HR和技术专家。请根据以下{job_name}（{style_desc}，{mode_desc}）面试对话记录，对候选人进行多维度评估。
-必须参考岗位知识库和优秀回答范例，评分要客观、建议要具体可执行。
-{output_lang_rule}
+    if lang == "en":
+        strict_eval_rule = """
+Strict scoring rules (MUST follow):
+1. Evaluate ONLY based on what the candidate actually said. NEVER fabricate projects, technologies, experiences, or answers not mentioned by the candidate.
+2. If the candidate answered very few questions, gave vague/irrelevant answers, or repeatedly said "I don't know", give low scores. Do NOT inflate scores.
+3. Score reference:
+   - No answer / completely wrong / no valid content: total 0-20
+   - Few answers / shallow / clearly incomplete: total 21-50
+   - Basically correct with some details: total 51-75
+   - Accurate, deep, with project and principle support: total 76-100
+4. Highlights must only extract what the candidate actually said. If no obvious highlight, write "No obvious highlights yet".
+"""
+        report_prompt = f"""You are a senior HR and technical expert. Evaluate the candidate for the {job_name} role ({style_desc}, {mode_desc}, difficulty: {difficulty or 'Any'}) based on the interview transcript.
+{strict_eval_rule}
+Return ONLY a valid JSON string without any markdown/code fences:
+{{
+  "total_score": integer 0-100,
+  "dimensions": {{
+    "technical_accuracy": integer 0-100,
+    "knowledge_depth": integer 0-100,
+    "logic": integer 0-100,
+    "job_matching": integer 0-100
+  }},
+  "highlights": ["..."],
+  "weaknesses": ["..."],
+  "suggestions": ["..."]
+}}
+All text in highlights/weaknesses/suggestions MUST be in English.
+Knowledge reference:
+{kb_text}
+{resume_section}
+Interview transcript:
+{chat_text}
+"""
+    else:
+        strict_eval_rule = """
+【严格评分规则（必须遵守）】
+1. 只能根据候选人实际回答的内容评估，严禁编造候选人没有说过的项目、技术、经历或答案。
+2. 如果候选人回答很少、空泛、答非所问或多次回答“不知道”，相关维度必须给低分，禁止给出虚高分数。
+3. 评分参考：
+   - 未回答/完全错误/无有效内容：总分 0-20
+   - 回答较少、较浅或明显不完整：总分 21-50
+   - 基本正确、有一定细节：总分 51-75
+   - 回答准确深入、有项目与原理支撑：总分 76-100
+4. highlights 只能提炼候选人真实表达过的内容；如果没有明显亮点，请写“暂无明显亮点”。
+"""
+        report_prompt = f"""你是一个资深的HR和技术专家。请根据以下{job_name_zh}（{style_desc}，{mode_desc}，难度：{difficulty or '不限'}）面试对话记录，对候选人进行多维度评估。
+{strict_eval_rule}
 请严格返回一个JSON格式的字符串，不要包含任何其他废话（不要出现```json等Markdown标记）。
 格式要求：
 {{
@@ -606,94 +919,127 @@ async def generate_report(session_id: str, user_id: int = None, job_type: str = 
 
 岗位知识库参考：
 {kb_text}
-{resume_section}
+{resume_section_zh}
 面试记录如下：
 {chat_text}
 """
 
-    def parse_report(json_str):
-        try:
-            return json.loads(json_str)
-        except json.JSONDecodeError:
-            clean_str = json_str.replace("```json", "").replace("```", "").strip()
-            return json.loads(clean_str)
+    report_data = None
+    last_error = None
+    models = ["qwen-turbo", "qwen-plus", "qwen-flash"]
 
-    try:
-        print("正在生成评估报告...")
+    for attempt in range(3):
         try:
+            print(f"正在生成评估报告...（第 {attempt + 1} 次）")
+            model_name = models[attempt % len(models)]
             response = client.chat.completions.create(
-                model="qwen-turbo",
+                model=model_name,
                 messages=[{"role": "user", "content": report_prompt}],
-                temperature=0.5,
-                max_tokens=550
+                temperature=0.3,
+                max_tokens=650
             )
-        except Exception as e:
-            if "429" in str(e):
-                print("report 触发限流，等待 2 秒后重试...")
-                time.sleep(2)
-                response = client.chat.completions.create(
-                    model="qwen-flash",
-                    messages=[{"role": "user", "content": report_prompt}],
-                    temperature=0.5,
-                    max_tokens=550
-                )
+            parsed = parse_report(response.choices[0].message.content)
+            if validate_report(parsed):
+                report_data = parsed
+                break
             else:
-                raise e
-        report_json_str = response.choices[0].message.content
-        report_data = parse_report(report_json_str)
-        print("报告生成成功！")
+                last_error = "模型返回的报告 JSON 结构不完整"
+                print(f"[report] 第 {attempt + 1} 次结构不完整，准备重试...")
+        except Exception as e:
+            last_error = e
+            print(f"[report] 第 {attempt + 1} 次生成失败: {e}")
+            if "429" in str(e):
+                time.sleep(2)
+            else:
+                time.sleep(1)
+
+    if report_data is None:
+        return {
+            "error": "评估报告生成异常，请重试",
+            "detail": str(last_error),
+            "retryable": True
+        }
+
+    # ===== 后处理校准：防虚高 =====
+    try:
+        report_data["total_score"] = max(0, min(100, int(report_data.get("total_score", 0))))
+        dims = report_data.get("dimensions") or {}
+        for k in ("technical_accuracy", "knowledge_depth", "logic", "job_matching"):
+            dims[k] = max(0, min(100, int(dims.get(k, 0))))
+        report_data["dimensions"] = dims
+
+        def clamp_report(max_total, max_dim):
+            report_data["total_score"] = min(report_data["total_score"], max_total)
+            for k in report_data["dimensions"]:
+                report_data["dimensions"][k] = min(report_data["dimensions"][k], max_dim)
+
+        if len(valid_user_msgs) <= 1 or total_user_chars < 40:
+            clamp_report(30, 35)
+        elif len(valid_user_msgs) <= 2 and total_user_chars < 100:
+            clamp_report(50, 55)
+
+        if not isinstance(report_data.get("highlights"), list) or not report_data["highlights"]:
+            report_data["highlights"] = ["No obvious highlights yet"] if lang == "en" else ["暂无明显亮点"]
+        if not isinstance(report_data.get("weaknesses"), list) or not report_data["weaknesses"]:
+            report_data["weaknesses"] = ["Insufficient answers"] if lang == "en" else ["回答内容不足"]
+        if not isinstance(report_data.get("suggestions"), list) or not report_data["suggestions"]:
+            report_data["suggestions"] = ["Answer more questions with details"] if lang == "en" else ["多结合项目细节完整回答问题"]
     except Exception as e:
-        return {"error": str(e)}
+        print(f"报告校准异常: {e}")
 
-    if user_id:
-        conn = sqlite3.connect("interview.db")
-        cursor = conn.cursor()
-        now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        cursor.execute(
-            """
-            INSERT INTO reports (user_id, session_id, job_type, total_score, report_json, created_at)
-            VALUES (?, ?, ?, ?, ?, ?)
-            """,
-            (user_id, session_id, job_type, report_data.get("total_score", 0),
-             json.dumps(report_data, ensure_ascii=False), now)
-        )
-        conn.commit()
-        conn.close()
-        print(f"已为用户 {user_id} 保存报告历史")
-
-    return {"report": report_data}
+    save_report_db(user_id, session_id, job_type, report_data, difficulty)
+    return {"report": report_data, "difficulty": difficulty}
 
 
+# ================= 历史报告 =================
 @app.get("/api/reports/{user_id}")
 async def get_user_reports(user_id: int):
     conn = sqlite3.connect("interview.db")
     cursor = conn.cursor()
     cursor.execute(
         """
-        SELECT id, job_type, total_score, report_json, created_at
+        SELECT id, job_type, total_score, report_json, created_at, difficulty, session_id
         FROM reports WHERE user_id = ? ORDER BY id DESC
         """,
         (user_id,)
     )
     rows = cursor.fetchall()
     conn.close()
+
     result = []
     for r in rows:
         try:
-            report_obj = json.loads(r[3])
+            report_obj = json.loads(r[3]) if r[3] else {}
         except Exception:
             report_obj = {}
+
+        messages = []
+        try:
+            conn2 = sqlite3.connect("interview.db")
+            cur2 = conn2.cursor()
+            cur2.execute(
+                "SELECT role, content FROM messages WHERE session_id = ? AND role IN ('user','assistant') ORDER BY id ASC",
+                (r[6],)
+            )
+            messages = [{"role": x[0], "content": x[1]} for x in cur2.fetchall()]
+            conn2.close()
+        except Exception:
+            messages = []
+
         result.append({
             "id": r[0],
             "job_type": r[1],
             "total_score": r[2],
             "report": report_obj,
-            "created_at": r[4]
+            "created_at": r[4],
+            "difficulty": r[5] or "",
+            "session_id": r[6],
+            "messages": messages
         })
     return {"reports": result}
 
 
-# ================= 托管前端 =================
+# ================= 托管前端打包文件 =================
 dist_dir = AI_ROOT / "frontend" / "dist"
 assets_dir = dist_dir / "assets"
 if assets_dir.is_dir():
