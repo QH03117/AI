@@ -33,6 +33,7 @@
     <div class="report-container" v-if="report">
       <h1 class="report-title">{{ t.title }}</h1>
 
+
       <div class="report-config-bar" v-if="sessionMeta">
         <span class="config-pill" v-if="sessionMeta.jobLabel || sessionMeta.job">
           {{ sessionMeta.jobLabel || (sessionMeta.job === 'java_backend' ? (isEnglish ? 'Java Backend' : 'Java 后端工程师') : (isEnglish ? 'Web Frontend' : 'Web 前端工程师')) }}
@@ -142,6 +143,20 @@ const formatMetaTime = (ts) => {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
 }
 
+
+const chatMessages = ref([])
+
+
+const sessionMeta = ref(null)
+const formatMetaTime = (ts) => {
+  if (!ts) return ''
+  if (typeof ts === 'string') return ts
+  const d = new Date(ts)
+  const p = (n) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
+}
+
+
 const isDarkMode = ref(route.query.theme !== 'light')
 const isEnglish = ref(route.query.lang === 'en')
 
@@ -184,6 +199,8 @@ const toggleLang = () => {
   router.replace({ query: { ...route.query, lang: isEnglish.value ? 'en' : 'zh' } })
   setTimeout(() => initChart(), 100)
 }
+
+
 
 onMounted(() => {
   const dataStr = localStorage.getItem('interview_report')

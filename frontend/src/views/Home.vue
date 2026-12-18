@@ -142,11 +142,23 @@
       <div class="modal-card resume-modal" :class="isDarkMode ? 'modal-dark' : 'modal-light'">
         <h2 class="modal-title">📄 {{ t.resumeModalTitle }}</h2>
         <p class="modal-subtitle">{{ t.resumeModalSubtitle }}</p>
+
+
+
         <label for="resume-file-upload" class="upload-trigger">
           <span class="upload-text-bold">选择文件</span>
           <span class="upload-sub">支持 .txt / .md / .pdf / .docx，可多选</span>
-          <input id="resume-file-upload" type="file" accept=".txt,.md,.pdf,.docx" multiple class="file-input-hidden" @change="onResumeFilesChange" />
+          <input
+            id="resume-file-upload"
+            type="file"
+            accept=".txt,.md,.pdf,.docx"
+            multiple
+            class="file-input-hidden"
+            @change="onResumeFilesChange"
+          />
         </label>
+
+
         <div v-if="resumeUploading" class="resume-status">{{ t.uploading }}</div>
         <div v-if="resumeUploadError" class="resume-status err">{{ resumeUploadError }}</div>
         <div class="resume-list">
@@ -256,26 +268,47 @@
     <div class="modal-overlay" v-if="showHistoryModal" @click.self="showHistoryModal = false">
       <div class="modal-card history-modal" :class="isDarkMode ? 'modal-dark' : 'modal-light'">
         <h2 class="modal-title">📜 {{ t.historyTitle }}</h2>
-        <p class="modal-subtitle">{{ t.historySubtitle }}</p>
+        <p class="modal-subtitle">{{ currentUser?.username }} {{ t.historySubtitle }}</p>
+        
 
         <div class="history-list" v-if="historyList.length > 0">
-          <div class="history-item" v-for="item in historyList" :key="item.session_id || item.sessionId || item.id" @click="viewHistoryReport(item)">
-            <div class="history-info">
+          <div
+            class="history-item"
+            v-for="item in historyList"
+            :key="item.session_id || item.sessionId || item.id"
+            @click="viewHistoryReport(item)"
+          >
+
+
+              <div class="history-info">
               <span class="history-job">{{ (item.job_type || item.job) === 'java_backend' ? t.javaTitle : t.webTitle }}</span>
               <div class="history-tags">
-                <span class="config-tag" v-if="item.mode">{{ item.mode === 'full_mock' ? '🎯 完全模拟' : '♾️ 无限模式' }}</span>
-                <span class="config-tag" v-if="item.style">{{ item.style === 'strict' ? '😤 严厉' : '🙂 正常' }}</span>
-                <span class="config-tag" v-if="item.difficulty && item.difficulty !== 'any'">🎯 {{ item.difficulty }}</span>
-                <span class="config-tag" v-if="item.resumeName">📄 {{ item.resumeName }}</span>
+                <span class="config-tag" v-if="item.mode">
+                  {{ item.mode === 'full_mock' ? '🎯 完全模拟' : '♾️ 无限模式' }}
+                </span>
+                <span class="config-tag" v-if="item.style">
+                  {{ item.style === 'strict' ? '😤 严厉' : '🙂 正常' }}
+                </span>
+                <span class="config-tag" v-if="item.resumeName">
+                  📄 {{ item.resumeName }}
+                </span>
               </div>
               <span class="history-time">{{ item.created_at }}</span>
             </div>
+
+
             <div class="history-right">
               <div class="history-score">{{ item.total_score }} <small>{{ t.points }}</small></div>
-              <button class="report-del-btn" :title="isEnglish ? 'Delete' : '删除'" @click.stop="deleteHistoryReport(item)">🗑</button>
+              <button
+                class="report-del-btn"
+                :title="isEnglish ? 'Delete' : '删除'"
+                @click.stop="deleteHistoryReport(item)"
+              >🗑</button>
             </div>
           </div>
         </div>
+
+
         <div v-else class="history-empty">{{ t.historyEmpty }}</div>
         <div class="modal-actions" style="margin-top: 20px;">
           <button class="btn-cancel" style="flex:1" @click="showHistoryModal = false">{{ t.closeBtn }}</button>
@@ -641,6 +674,101 @@ const buildLocalOnlyItem = (r) => ({
   messages: r.messages || []
 })
 
+const REPORT_RECORDS_KEY = 'interview_report_records_v1'
+const DELETED_REPORTS_KEY = 'interview_deleted_report_ids'
+
+const getDeletedIds = () => {
+  try {
+    return new Set(JSON.parse(localStorage.getItem(DELETED_REPORTS_KEY) || '[]'))
+  } catch {
+    return new Set()
+  }
+}
+
+const formatDateTime = (ts) => {
+  if (!ts) return ''
+  if (typeof ts === 'string') return ts
+  const d = new Date(ts)
+  const p = (n) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
+}
+
+
+
+const parseTimeMs = (ts) => {
+  if (!ts) return 0
+  if (typeof ts === 'number') return ts
+  const s = String(ts).trim()
+  if (!s) return 0
+  if (/^\d{10,13}$/.test(s)) {
+    const n = Number(s)
+    return s.length === 10 ? n * 1000 : n
+  }
+  const t = new Date(s.replace(' ', 'T')).getTime()
+  return Number.isNaN(t) ? 0 : t
+}
+
+const getRemoteSid = (item) => {
+  return (
+    item.session_id ||
+    item.sessionId ||
+    item.report?.session_id ||
+    item.report?.sessionId ||
+    ''
+  )
+}
+
+const buildMergedItem = (remoteItem, localRecord) => {
+  const local = localRecord || {}
+  const reportObj = remoteItem.report || local.report || null
+
+  const remoteMsgs = Array.isArray(remoteItem.messages) ? remoteItem.messages : []
+  const localMsgs = Array.isArray(local.messages) ? local.messages : []
+  const messages = remoteMsgs.length > 0 ? remoteMsgs : localMsgs
+
+  const jobType = remoteItem.job_type || remoteItem.job || local.job || 'java_backend'
+  const remoteTimeStr = remoteItem.created_at || ''
+  const localTimeStr = local.createdAt ? formatDateTime(local.createdAt) : ''
+  const displayTime = remoteTimeStr || localTimeStr || ''
+
+  const sid = getRemoteSid(remoteItem) || local.sessionId || remoteItem.id
+
+  return {
+    ...remoteItem,
+    id: remoteItem.id || local.backendId || local.sessionId || sid,
+    session_id: sid,
+    sessionId: local.sessionId || sid,
+    job_type: jobType,
+    jobLabel: remoteItem.jobLabel || local.jobLabel || '',
+    mode: remoteItem.mode || local.mode || '',
+    style: remoteItem.style || local.style || '',
+    resumeName: remoteItem.resumeName || local.resumeName || '',
+    createdAt: local.createdAt || parseTimeMs(remoteItem.created_at) || Date.now(),
+    created_at: displayTime,
+    total_score: remoteItem.total_score ?? reportObj?.total_score ?? local.score ?? 0,
+    report: reportObj,
+    messages
+  }
+}
+
+const buildLocalOnlyItem = (r) => {
+  return {
+    id: r.backendId || r.sessionId,
+    session_id: r.sessionId,
+    sessionId: r.sessionId,
+    job_type: r.job,
+    jobLabel: r.jobLabel || '',
+    mode: r.mode || '',
+    style: r.style || '',
+    resumeName: r.resumeName || '',
+    createdAt: r.createdAt || Date.now(),
+    created_at: formatDateTime(r.createdAt),
+    total_score: r.score ?? r.report?.total_score ?? 0,
+    report: r.report,
+    messages: r.messages || []
+  }
+}
+
 const openHistoryCard = async () => {
   if (!currentUser.value) {
     alert(isEnglish.value ? 'Please login first' : '请先登录或注册账号')
@@ -760,6 +888,39 @@ const deleteHistoryReport = async (item) => {
   } catch {}
   try { if (item.id) await axios.delete(`${API_BASE}/api/reports/${item.id}`) } catch {}
 }
+
+
+
+
+const deleteHistoryReport = async (item) => {
+  const rawSid = item.session_id || item.sessionId || item.id
+  const sid = rawSid != null ? String(rawSid) : ''
+  const ok = confirm(isEnglish.value ? 'Delete this report?' : '确定删除这份历史报告吗？')
+  if (!ok) return
+
+  historyList.value = historyList.value.filter(
+    (x) => String(x.session_id || x.sessionId || x.id || '') !== sid
+  )
+
+  const deletedIds = getDeletedIds()
+  deletedIds.add(sid)
+  localStorage.setItem(DELETED_REPORTS_KEY, JSON.stringify(Array.from(deletedIds)))
+
+  try {
+    const records = JSON.parse(localStorage.getItem(REPORT_RECORDS_KEY) || '[]')
+    localStorage.setItem(
+      REPORT_RECORDS_KEY,
+      JSON.stringify(records.filter((r) => String(r.sessionId || '') !== sid))
+    )
+  } catch {}
+
+  try {
+    if (item.id) await axios.delete(`${API_BASE}/api/reports/${item.id}`)
+  } catch {}
+}
+
+
+
 </script>
 
 <style scoped>

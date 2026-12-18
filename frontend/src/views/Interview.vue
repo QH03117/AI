@@ -18,11 +18,14 @@
           <button v-if="ttsSupported" class="icon-btn" :class="{ on: voicesOn }" :title="t.voiceSwitch" @click="toggleVoice">
             {{ voicesOn ? '🔊' : '🔇' }}
           </button>
+
+
           <button class="icon-btn" :title="t.newChat" @click="startNewConversation">➕</button>
           <div v-if="isFullMock" class="timer" :class="{ 'timer-warning': timeLeft <= 60 }">
             <span class="timer-ico">⏱️</span><span>{{ formattedTime }}</span>
           </div>
           <div v-else class="timer infinite-tag">♾️{{ t.infiniteTag }}</div>
+
           <button class="exit-btn" @click="exitInterview">{{ t.exit }}</button>
         </div>
       </div>
@@ -61,6 +64,7 @@
         <button v-show="showBottomBtn" class="float-btn" :title="t.backToBottom" @click="scrollToBottom">⬇️</button>
       </div>
 
+      
       <div class="input-area">
         <textarea ref="inputRef" v-model="inputText" rows="1" @input="autoResize" @keydown="onInputKeydown"
           :placeholder="t.inputPlaceholder" :disabled="isLoading || isFinished || timeExpired"></textarea>
@@ -73,6 +77,7 @@
     </div>
   </div>
 </template>
+
 
 <script setup>
 import { ref, onMounted, onUnmounted, computed, nextTick, watch } from 'vue'
@@ -242,7 +247,7 @@ const pickVoice = () => {
     const n = `${v.name || ''} ${v.voiceURI || ''}`.toLowerCase()
     if (/xiaoxiao|晓晓/.test(n)) s += 60
     else if (/xiaoyi|晓伊/.test(n)) s += 55
-    else if (/xiaohan|xiaomo|xiaoxuan|xiaomeng/.test(n)) s += 45
+    else if (/xiaohan|xiaomo|xiaoxuan|xiaomeng|晓涵|晓墨/.test(n)) s += 45
     if (/natural|online|neural/.test(n)) s += 40
     if (/tingting|meijia|yaoyao|huihui|female|woman/.test(n)) s += 25
     if (/kangkang|david|mark|zira|desktop/.test(n)) s -= 20
@@ -265,10 +270,11 @@ const cleanForSpeech = (text) =>
 const speak = (text) => {
   if (!ttsSupported || !text) return
   window.speechSynthesis.cancel()
-  const utter = new SpeechSynthesisUtterance(cleanForSpeech(text))
+  const plainText = cleanForSpeech(text)
+  const utter = new SpeechSynthesisUtterance(plainText)
   utter.lang = isEnglish ? 'en-US' : 'zh-CN'
-  utter.rate = 1.35
-  utter.pitch = 1.05
+  utter.rate = 1.35     
+  utter.pitch = 1.05    
   utter.volume = 1
   const voice = pickVoice()
   if (voice) utter.voice = voice
@@ -277,8 +283,10 @@ const speak = (text) => {
   utter.onerror = onDone
   window.speechSynthesis.speak(utter)
   speaking.value = true
-  speakingText.value = text
+  speakingText.value = text  
 }
+
+
 const stopSpeak = () => {
   if (ttsSupported) window.speechSynthesis.cancel()
   speaking.value = false
@@ -475,6 +483,7 @@ const startNewConversation = async () => {
   }
 }
 
+
 onMounted(async () => {
   nextTick(autoResize)
   try {
@@ -550,6 +559,8 @@ const send = async () => {
   }
 }
 
+
+
 const finish = async (isTimeOut = false, skipEndingMsg = false) => {
   if (isFinished.value) return
   isFinished.value = true
@@ -603,6 +614,8 @@ const exitInterview = async () => {
     query: { theme: isDarkMode ? 'dark' : 'light', lang: isEnglish ? 'en' : 'zh' }
   })
 }
+
+
 </script>
 
 <style scoped>
