@@ -86,12 +86,26 @@
         </div>
       </div>
 
-      <div class="actions"><button class="retry-btn" @click="goHome">{{ t.retryBtn }}</button></div>
+      <div class="actions">
+        <button class="retry-btn" @click="regenerateReport" :disabled="regenerating">
+          {{ regenerating
+            ? (isEnglish ? 'Generating...' : '生成中...')
+            : (isEnglish ? '🔄 Regenerate Report' : '🔄 重新生成报告') }}
+        </button>
+        <button class="retry-btn" @click="goHome">{{ t.retryBtn }}</button>
+      </div>
     </div>
 
     <div class="empty-state" v-else>
       <p>{{ t.noData }}</p>
-      <button class="retry-btn" @click="goHome">{{ t.retryBtn }}</button>
+      <div class="actions">
+        <button v-if="sessionMeta?.sessionId" class="retry-btn" @click="regenerateReport" :disabled="regenerating">
+          {{ regenerating
+            ? (isEnglish ? 'Generating...' : '生成中...')
+            : (isEnglish ? '🔄 Regenerate Report' : '🔄 重新生成报告') }}
+        </button>
+        <button class="retry-btn" @click="goHome">{{ t.retryBtn }}</button>
+      </div>
     </div>
   </div>
 </template>
@@ -100,13 +114,17 @@
 import { ref, onMounted, onUnmounted, computed, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import * as echarts from 'echarts'
+import axios from 'axios'
 
 const route = useRoute()
 const router = useRouter()
+const API_BASE = ''
+
 const report = ref(null)
 let myChart = null
 const chatMessages = ref([])
 const sessionMeta = ref(null)
+const regenerating = ref(false)
 
 const loadAvatar = (key, fallback) => {
   try { return JSON.parse(localStorage.getItem(key) || 'null') || fallback } catch { return fallback }
@@ -128,8 +146,24 @@ const isDarkMode = ref(route.query.theme !== 'light')
 const isEnglish = ref(route.query.lang === 'en')
 
 const dict = {
-  zh: { title: '面试评估报告', totalScore: '总分', highlights: '个人亮点', weaknesses: '待改进项', suggestions: '改进建议', retryBtn: '再测一次', noData: '未找到报告数据，请重新面试。' },
-  en: { title: 'Interview Report', totalScore: 'Total Score', highlights: 'Highlights', weaknesses: 'Weaknesses', suggestions: 'Suggestions', retryBtn: 'Test Again', noData: 'No report data found. Please try again.' }
+  zh: {
+    title: '面试评估报告',
+    totalScore: '总分',
+    highlights: '个人亮点',
+    weaknesses: '待改进项',
+    suggestions: '改进建议',
+    retryBtn: '再测一次',
+    noData: '未找到报告数据，请重新面试。'
+  },
+  en: {
+    title: 'Interview Report',
+    totalScore: 'Total Score',
+    highlights: 'Highlights',
+    weaknesses: 'Weaknesses',
+    suggestions: 'Suggestions',
+    retryBtn: 'Test Again',
+    noData: 'No report data found. Please try again.'
+  }
 }
 const t = computed(() => (isEnglish.value ? dict.en : dict.zh))
 
@@ -189,7 +223,10 @@ const initChart = () => {
   const lineColor = isDarkMode.value ? '#00f2fe' : '#409EFF'
   const areaColor = isDarkMode.value ? 'rgba(0,242,254,.3)' : 'rgba(64,158,255,.4)'
   const dims = report.value.dimensions || {}
-  const tech = dims.technical_accuracy ?? 0, depth = dims.knowledge_depth ?? 0, logic = dims.logic ?? 0, match = dims.job_matching ?? 0
+  const tech = dims.technical_accuracy ?? 0
+  const depth = dims.knowledge_depth ?? 0
+  const logic = dims.logic ?? 0
+  const match = dims.job_matching ?? 0
 
   myChart.setOption({
     tooltip: { trigger: 'item' },
@@ -220,8 +257,58 @@ const initChart = () => {
   })
 }
 
+const regenerateReport = async () => {
+  const sid = sessionMeta.value?.sessionId
+  if (!sid) {
+    alert(isEnglish.value ? 'No session info, cannot regenerate.' : '缺少会话信息，无法重新生成。')
+    return
+  }
+
+  regenerating.value = true
+  try {
+    const user = JSON.parse(localStorage.getItem('current_user') || 'null')
+    const userId = user?.id || 1
+
+    let lastError = null
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const res = await axios.post(
+          `${API_BASE}/api/interview/report?session_id=${sid}&job_type=${sessionMeta.value?.job || 'java_backend'}&user_id=${userId}`
+        )
+        if (res.data?.error || !res.data?.report) {
+          throw new Error(res.data?.error || '生成失败')
+        }
+
+        const newReport = res.data.report
+        report.value = newReport
+        localStorage.setItem('interview_report', JSON.stringify(newReport))
+
+        sessionMeta.value = { ...sessionMeta.value, report: newReport }
+        localStorage.setItem('interview_report_session', JSON.stringify(sessionMeta.value))
+
+        nextTick(() => setTimeout(() => initChart(), 100))
+        return
+      } catch (e) {
+        lastError = e
+        if (attempt < 2) await new Promise(resolve => setTimeout(resolve, 2000))
+      }
+    }
+    throw lastError || new Error('生成失败')
+  } catch (e) {
+    alert(isEnglish.value ? 'Regenerate failed, please try again.' : '重新生成报告失败，请稍后重试。')
+  } finally {
+    regenerating.value = false
+  }
+}
+
 const goHome = () => {
-  router.push({ path: '/', query: { theme: isDarkMode.value ? 'dark' : 'light', lang: isEnglish.value ? 'en' : 'zh' } })
+  router.push({
+    path: '/',
+    query: {
+      theme: isDarkMode.value ? 'dark' : 'light',
+      lang: isEnglish.value ? 'en' : 'zh'
+    }
+  })
 }
 </script>
 
@@ -290,10 +377,11 @@ const goHome = () => {
 .section ul{padding-left:20px;margin:0;display:flex;flex-direction:column;gap:10px}
 .section li{line-height:1.6;font-size:15px}.theme-dark .section li{color:#a0aab5}.theme-light .section li{color:#555}
 .highlight{border-top:4px solid #67c23a}.weakness{border-top:4px solid #f56c6c}.suggestion{border-top:4px solid #e6a23c;grid-column:span 2}
-.actions{display:flex;justify-content:center;margin-top:10px}
-.retry-btn{padding:14px 50px;border:none;border-radius:30px;font-size:16px;font-weight:bold;cursor:pointer;transition:all .3s}
+.actions{display:flex;justify-content:center;align-items:center;gap:14px;flex-wrap:wrap;margin-top:10px}
+.retry-btn{padding:14px 42px;border:none;border-radius:30px;font-size:16px;font-weight:bold;cursor:pointer;transition:all .3s}
 .theme-dark .retry-btn{background:linear-gradient(45deg,#00f2fe,#4facfe);color:#000;box-shadow:0 0 15px rgba(0,242,254,.4)}
 .theme-light .retry-btn{background:#ff6b6b;color:#fff;box-shadow:0 6px 20px rgba(255,107,107,.4)}
+.retry-btn:disabled{opacity:.6;cursor:not-allowed}
 .empty-state{position:relative;z-index:2;text-align:center;color:#888;margin-top:20vh}.empty-state p{font-size:18px;margin-bottom:20px}
 .chat-history{grid-column:span 2;border-top:4px solid #409eff}.theme-dark .chat-history{border-top-color:#00f2fe}
 .chat-list{display:flex;flex-direction:column;gap:14px;max-height:420px;overflow-y:auto;padding-right:4px}
