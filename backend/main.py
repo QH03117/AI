@@ -258,7 +258,47 @@ class StartRequest(BaseModel):
 class ChatRequest(BaseModel):
     session_id: str
     user_text: str
+    
+class AuthRequest(BaseModel):
+    username: str
+    password: str
 
+@app.post("/api/auth/register")
+async def register(req: AuthRequest):
+    username = req.username.strip()
+    if not username or not req.password:
+        raise HTTPException(status_code=400, detail="账号或密码不能为空")
+    conn = sqlite3.connect("interview.db")
+    cursor = conn.cursor()
+    cursor.execute("SELECT id FROM users WHERE username = ?", (username,))
+    if cursor.fetchone():
+        conn.close()
+        raise HTTPException(status_code=400, detail="用户名已存在")
+    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    cursor.execute(
+        "INSERT INTO users (username, password_hash, created_at) VALUES (?, ?, ?)",
+        (username, hash_pwd(req.password), now)
+    )
+    user_id = cursor.lastrowid
+    conn.commit()
+    conn.close()
+    return {"message": "注册成功", "user": {"id": user_id, "username": username}}
+
+
+@app.post("/api/auth/login")
+async def login(req: AuthRequest):
+    username = req.username.strip()
+    conn = sqlite3.connect("interview.db")
+    cursor = conn.cursor()
+    cursor.execute(
+        "SELECT id, username, password_hash FROM users WHERE username = ?",
+        (username,)
+    )
+    row = cursor.fetchone()
+    conn.close()
+    if not row or row[2] != hash_pwd(req.password):
+        raise HTTPException(status_code=400, detail="用户名或密码错误")
+    return {"message": "登录成功", "user": {"id": row[0], "username": row[1]}}
 @app.post("/api/interview/upload-resume")
 async def upload_resume(file: UploadFile = File(...)):
     data = await file.read()
@@ -645,44 +685,64 @@ Interview transcript:
 {chat_text}
 """
 
-    def parse_report(json_str):
+       def parse_report(json_str):
         try:
             return json.loads(json_str)
         except json.JSONDecodeError:
             clean_str = json_str.replace("```json", "").replace("```", "").strip()
             return json.loads(clean_str)
 
-    try:
-        print("正在生成评估报告...")
+    def validate_report(data):
+        if not isinstance(data, dict):
+            return False
+        if "total_score" not in data or "dimensions" not in data:
+            return False
+        dims = data.get("dimensions")
+        if not isinstance(dims, dict):
+            return False
+        for k in ("technical_accuracy", "knowledge_depth", "logic", "job_matching"):
+            if k not in dims:
+                return False
+        for k in ("highlights", "weaknesses", "suggestions"):
+            if not isinstance(data.get(k), list):
+                return False
+        return True
+
+    report_data = None
+    last_error = None
+    models = ["qwen-turbo", "qwen-plus", "qwen-flash"]
+
+    for attempt in range(3):
         try:
-            response = client.chat.completions.create(model="qwen-turbo", messages=[{"role": "user", "content": report_prompt}], temperature=0.3, max_tokens=550)
+            print(f"正在生成评估报告...（第 {attempt + 1} 次）")
+            model_name = models[attempt % len(models)]
+            response = client.chat.completions.create(
+                model=model_name,
+                messages=[{"role": "user", "content": report_prompt}],
+                temperature=0.3,
+                max_tokens=650
+            )
+            parsed = parse_report(response.choices[0].message.content)
+            if validate_report(parsed):
+                report_data = parsed
+                break
+            else:
+                last_error = "模型返回的报告 JSON 结构不完整"
+                print(f"[report] 第 {attempt + 1} 次结构不完整，准备重试...")
         except Exception as e:
+            last_error = e
+            print(f"[report] 第 {attempt + 1} 次生成失败: {e}")
             if "429" in str(e):
                 time.sleep(2)
-                response = client.chat.completions.create(model="qwen-flash", messages=[{"role": "user", "content": report_prompt}], temperature=0.3, max_tokens=550)
             else:
-                raise e
-        report_data = parse_report(response.choices[0].message.content)
-        if not isinstance(report_data, dict):
-            raise ValueError("模型未返回有效JSON")
-    except Exception as e:
-        print(f"报告生成失败: {e}")
-        if lang == "en":
-            report_data = {
-                "total_score": 20,
-                "dimensions": {"technical_accuracy": 20, "knowledge_depth": 20, "logic": 20, "job_matching": 20},
-                "highlights": ["Interview completed."],
-                "weaknesses": ["Report generation failed; unable to deeply evaluate."],
-                "suggestions": ["Please try generating the report again."]
-            }
-        else:
-            report_data = {
-                "total_score": 20,
-                "dimensions": {"technical_accuracy": 20, "knowledge_depth": 20, "logic": 20, "job_matching": 20},
-                "highlights": ["完成了一轮面试"],
-                "weaknesses": ["报告生成异常，未能深入评估"],
-                "suggestions": ["请稍后重试生成报告"]
-            }
+                time.sleep(1)
+
+    if report_data is None:
+        return {
+            "error": "评估报告生成异常，请重试",
+            "detail": str(last_error),
+            "retryable": True
+        }
 
     # ===== 后处理校准：防虚高 =====
     try:
