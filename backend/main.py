@@ -1,7 +1,7 @@
 import os, re, io, sys, json, time, random, sqlite3, uuid, hashlib
 from pathlib import Path
 from datetime import datetime
-from fastapi import FastAPI, HTTPException, UploadFile, File
+from fastapi import FastAPI, HTTPException, UploadFile, File, Form
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -221,13 +221,43 @@ def init_db():
     cursor = conn.cursor()
     cursor.execute("CREATE TABLE IF NOT EXISTS messages (id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT, role TEXT, content TEXT)")
     cursor.execute("CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT UNIQUE, password_hash TEXT, created_at TEXT)")
+    cursor.execute("""CREATE TABLE IF NOT EXISTS user_preferences (
+        user_id INTEGER PRIMARY KEY, user_avatar TEXT DEFAULT '', ai_avatar TEXT DEFAULT '')""")
+    cursor.execute("""CREATE TABLE IF NOT EXISTS user_resumes (
+        id TEXT PRIMARY KEY, user_id INTEGER NOT NULL, filename TEXT NOT NULL,
+        text TEXT NOT NULL, created_at TEXT)""")
     cursor.execute("""CREATE TABLE IF NOT EXISTS reports (
         id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, session_id TEXT, job_type TEXT,
-        total_score INTEGER, report_json TEXT, created_at TEXT, difficulty TEXT DEFAULT '')""")
+        total_score INTEGER, report_json TEXT, created_at TEXT, difficulty TEXT DEFAULT '',
+        mode TEXT DEFAULT '', style TEXT DEFAULT '')""")
     cursor.execute("PRAGMA table_info(reports)")
     cols = [r[1] for r in cursor.fetchall()]
     if "difficulty" not in cols:
         cursor.execute("ALTER TABLE reports ADD COLUMN difficulty TEXT DEFAULT ''")
+    if "mode" not in cols:
+        cursor.execute("ALTER TABLE reports ADD COLUMN mode TEXT DEFAULT ''")
+    if "style" not in cols:
+        cursor.execute("ALTER TABLE reports ADD COLUMN style TEXT DEFAULT ''")
+    # 兼容旧数据：用会话元数据回填模式/风格/难度，避免换端登录后标签丢失
+    for report_id, sid in cursor.execute(
+        "SELECT id, session_id FROM reports WHERE mode IS NULL OR mode = '' OR style IS NULL OR style = ''"
+    ).fetchall():
+        meta_row = cursor.execute(
+            "SELECT content FROM messages WHERE session_id = ? AND role = 'system_meta' ORDER BY id ASC LIMIT 1",
+            (sid,),
+        ).fetchone()
+        if not meta_row:
+            continue
+        try:
+            meta = json.loads(meta_row[0])
+        except Exception:
+            continue
+        cursor.execute(
+            """UPDATE reports SET mode = ?, style = ?,
+               difficulty = CASE WHEN difficulty IS NULL OR difficulty = '' THEN ? ELSE difficulty END
+               WHERE id = ?""",
+            (meta.get("mode", ""), meta.get("style", ""), meta.get("difficulty", ""), report_id),
+        )
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     cursor.execute(
         "INSERT OR IGNORE INTO users (id, username, password_hash, created_at) VALUES (1, 'guest', ?, ?)",
@@ -252,6 +282,17 @@ def get_history(session_id: str):
     rows = cursor.fetchall()
     conn.close()
     return [{"role": r[0], "content": r[1]} for r in rows]
+
+@app.get("/api/interview/messages")
+async def get_interview_messages(session_id: str):
+    """跨端查看历史报告时，从服务端取回该会话的面试对话。"""
+    history = get_history(session_id)
+    messages = [
+        {"role": "user" if m["role"] == "user" else "ai", "content": m["content"]}
+        for m in history
+        if m["role"] in ("user", "assistant")
+    ]
+    return {"messages": messages}
 
 def clean_ai_reply(text: str) -> str:
     if not text:
@@ -395,6 +436,21 @@ class AuthRequest(BaseModel):
     username: str
     password: str
 
+class PreferencesRequest(BaseModel):
+    user_id: int
+    user_avatar: dict = {}
+    ai_avatar: dict = {}
+
+class ResumeImportItem(BaseModel):
+    id: str
+    filename: str
+    text: str
+    created_at: str = ""
+
+class ResumeImportRequest(BaseModel):
+    user_id: int
+    resumes: list[ResumeImportItem] = []
+
 @app.post("/api/auth/register")
 async def register(req: AuthRequest):
     username = req.username.strip()
@@ -431,8 +487,75 @@ async def login(req: AuthRequest):
         raise HTTPException(status_code=400, detail="用户名或密码错误")
     return {"message": "登录成功", "user": {"id": row[0], "username": row[1]}}
 
+@app.get("/api/user/preferences/{user_id}")
+async def get_user_preferences(user_id: int):
+    conn = sqlite3.connect("interview.db")
+    row = conn.execute(
+        "SELECT user_avatar, ai_avatar FROM user_preferences WHERE user_id = ?", (user_id,)
+    ).fetchone()
+    conn.close()
+    parse = lambda v: json.loads(v) if v else None
+    return {
+        "user_avatar": parse(row[0]) if row else None,
+        "ai_avatar": parse(row[1]) if row else None,
+    }
+
+@app.post("/api/user/preferences")
+async def save_user_preferences(req: PreferencesRequest):
+    if not req.user_id:
+        return {"message": "已保存到本地"}
+    conn = sqlite3.connect("interview.db")
+    conn.execute(
+        """INSERT INTO user_preferences (user_id, user_avatar, ai_avatar) VALUES (?, ?, ?)
+           ON CONFLICT(user_id) DO UPDATE SET user_avatar = excluded.user_avatar, ai_avatar = excluded.ai_avatar""",
+        (req.user_id, json.dumps(req.user_avatar, ensure_ascii=False), json.dumps(req.ai_avatar, ensure_ascii=False)),
+    )
+    conn.commit()
+    conn.close()
+    return {"message": "保存成功"}
+
+@app.get("/api/user/resumes/{user_id}")
+async def get_user_resumes(user_id: int):
+    conn = sqlite3.connect("interview.db")
+    rows = conn.execute(
+        "SELECT id, filename, text, created_at FROM user_resumes WHERE user_id = ? ORDER BY created_at DESC, rowid DESC",
+        (user_id,),
+    ).fetchall()
+    conn.close()
+    return {"resumes": [
+        {"id": r[0], "filename": r[1], "text": r[2], "created_at": r[3] or ""}
+        for r in rows
+    ]}
+
+@app.post("/api/user/resumes/import")
+async def import_user_resumes(req: ResumeImportRequest):
+    """把旧版本只存在浏览器本地的简历迁移到服务端。"""
+    if not req.user_id:
+        return {"message": "已跳过"}
+    conn = sqlite3.connect("interview.db")
+    for r in req.resumes:
+        if not r.id or not r.text:
+            continue
+        conn.execute(
+            """INSERT OR IGNORE INTO user_resumes (id, user_id, filename, text, created_at)
+               VALUES (?, ?, ?, ?, ?)""",
+            (r.id, req.user_id, r.filename, r.text, r.created_at or datetime.now().strftime("%Y-%m-%d %H:%M:%S")),
+        )
+    conn.commit()
+    conn.close()
+    return {"message": "导入成功"}
+
+@app.delete("/api/user/resumes/{user_id}/{resume_id}")
+async def delete_user_resume(user_id: int, resume_id: str):
+    conn = sqlite3.connect("interview.db")
+    conn.execute("DELETE FROM user_resumes WHERE user_id = ? AND id = ?", (user_id, resume_id))
+    conn.commit()
+    conn.close()
+    RESUME_STORE.pop(resume_id, None)
+    return {"message": "删除成功"}
+
 @app.post("/api/interview/upload-resume")
-async def upload_resume(file: UploadFile = File(...)):
+async def upload_resume(file: UploadFile = File(...), user_id: int = Form(0)):
     data = await file.read()
     if len(data) > 5 * 1024 * 1024:
         raise HTTPException(status_code=400, detail="简历文件不能超过 5MB")
@@ -442,6 +565,14 @@ async def upload_resume(file: UploadFile = File(...)):
     text = text[:6000]
     resume_id = str(uuid.uuid4())
     RESUME_STORE[resume_id] = {"filename": file.filename, "text": text}
+    if user_id:
+        conn = sqlite3.connect("interview.db")
+        conn.execute(
+            "INSERT INTO user_resumes (id, user_id, filename, text, created_at) VALUES (?, ?, ?, ?, ?)",
+            (resume_id, user_id, file.filename, text, datetime.now().strftime("%Y-%m-%d %H:%M:%S")),
+        )
+        conn.commit()
+        conn.close()
     return {
         "resume_id": resume_id,
         "filename": file.filename,
@@ -461,9 +592,16 @@ async def start_interview(request: StartRequest):
     difficulty = normalize_difficulty(request.difficulty)
 
     resume_text = ""
-    if request.resume_id and request.resume_id in RESUME_STORE:
-        resume_text = RESUME_STORE[request.resume_id]["text"]
-    elif request.resume_text:
+    if request.resume_id:
+        if request.resume_id in RESUME_STORE:
+            resume_text = RESUME_STORE[request.resume_id]["text"]
+        else:
+            conn = sqlite3.connect("interview.db")
+            row = conn.execute("SELECT text FROM user_resumes WHERE id = ?", (request.resume_id,)).fetchone()
+            conn.close()
+            if row:
+                resume_text = row[0]
+    if not resume_text and request.resume_text:
         resume_text = request.resume_text.strip()
     resume_text = resume_text[:3500]
     has_resume = bool(resume_text)
@@ -709,14 +847,15 @@ async def chat(request: ChatRequest):
         }
 
 # ===== 生成报告（严格防杜撰/防虚高） =====
-def save_report_db(user_id, session_id, job_type, report_data, difficulty):
+def save_report_db(user_id, session_id, job_type, report_data, difficulty, mode="", style=""):
     if not user_id:
         return None, None
     conn = sqlite3.connect("interview.db")
     cursor = conn.cursor()
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     cursor.execute(
-        "INSERT INTO reports (user_id, session_id, job_type, total_score, report_json, created_at, difficulty) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        """INSERT INTO reports (user_id, session_id, job_type, total_score, report_json,
+           created_at, difficulty, mode, style) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         (
             user_id,
             session_id,
@@ -725,6 +864,8 @@ def save_report_db(user_id, session_id, job_type, report_data, difficulty):
             json.dumps(report_data, ensure_ascii=False),
             now,
             difficulty,
+            mode,
+            style,
         ),
     )
     report_id = cursor.lastrowid
@@ -793,7 +934,7 @@ async def generate_report(session_id: str, user_id: int = 1, job_type: str = "ja
                     "准备一段自我介绍和 1-2 个核心项目，梳理技术难点与解决方案",
                 ],
             }
-        report_id, now = save_report_db(user_id, session_id, job_type, report_data, difficulty)
+        report_id, now = save_report_db(user_id, session_id, job_type, report_data, difficulty, mode, style)
         return {"report": report_data, "difficulty": difficulty, "id": report_id, "created_at": now}
 
     chat_text = ""
@@ -967,7 +1108,7 @@ Interview transcript:
     except Exception as e:
         print(f"报告校准异常: {e}")
 
-    report_id, now = save_report_db(user_id, session_id, job_type, report_data, difficulty)
+    report_id, now = save_report_db(user_id, session_id, job_type, report_data, difficulty, mode, style)
     return {"report": report_data, "difficulty": difficulty, "id": report_id, "created_at": now}
 
 @app.get("/api/reports/{user_id}")
@@ -975,7 +1116,8 @@ async def get_user_reports(user_id: int):
     conn = sqlite3.connect("interview.db")
     cursor = conn.cursor()
     cursor.execute(
-        "SELECT id, session_id, job_type, total_score, report_json, created_at, difficulty FROM reports WHERE user_id = ? ORDER BY id DESC",
+        """SELECT id, session_id, job_type, total_score, report_json, created_at,
+           difficulty, mode, style FROM reports WHERE user_id = ? ORDER BY id DESC""",
         (user_id,),
     )
     rows = cursor.fetchall()
@@ -986,6 +1128,20 @@ async def get_user_reports(user_id: int):
             report_obj = json.loads(r[4])
         except Exception:
             report_obj = {}
+        # 兜底：历史数据若尚未回填，仍可从会话元数据取回标签
+        meta = {}
+        if not (r[7] and r[8]):
+            meta_conn = sqlite3.connect("interview.db")
+            meta_row = meta_conn.execute(
+                "SELECT content FROM messages WHERE session_id = ? AND role = 'system_meta' ORDER BY id ASC LIMIT 1",
+                (r[1],),
+            ).fetchone()
+            meta_conn.close()
+            if meta_row:
+                try:
+                    meta = json.loads(meta_row[0])
+                except Exception:
+                    meta = {}
         result.append({
             "id": r[0],
             "session_id": r[1],
@@ -993,7 +1149,9 @@ async def get_user_reports(user_id: int):
             "total_score": r[3],
             "report": report_obj,
             "created_at": r[5],
-            "difficulty": r[6] or "",
+            "difficulty": r[6] or meta.get("difficulty", ""),
+            "mode": r[7] or meta.get("mode", ""),
+            "style": r[8] or meta.get("style", ""),
         })
     return {"reports": result}
 

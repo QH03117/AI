@@ -36,10 +36,13 @@
 
           <div class="bubble" v-html="formatText(msg.content)"></div>
 
-          <button v-if="msg.role === 'ai' && ttsSupported" class="replay-btn"
+          <button
+            v-if="msg.role === 'ai' && ttsSupported"
+            class="replay-btn"
             :class="{ active: speaking && speakingText === msg.content }"
             :title="speaking && speakingText === msg.content ? t.stop : t.replay"
-            @click="onReplay(msg.content)">{{ speaking && speakingText === msg.content ? '⏹' : '🔊' }}</button>
+            @click="onReplay(msg.content)"
+          >{{ speaking && speakingText === msg.content ? '⏹' : '🔊' }}</button>
 
           <div v-if="msg.role === 'user'" class="avatar user-avatar" :style="avatarStyle(userAvatar)">
             <img v-if="userAvatar.type === 'image'" :src="userAvatar.value" class="avatar-img" />
@@ -100,8 +103,23 @@ const difficultyLabel = computed(() => {
 const loadAvatar = (key, fallback) => {
   try { return JSON.parse(localStorage.getItem(key) || 'null') || fallback } catch { return fallback }
 }
-const userAvatar = ref(loadAvatar('user_avatar', { type: 'emoji', value: '🙋‍♂️', bg: '' }))
-const aiAvatar = ref(loadAvatar('ai_avatar', { type: 'emoji', value: '', bg: '' }))
+let currentUser = null
+try { currentUser = JSON.parse(localStorage.getItem('current_user') || 'null') } catch { currentUser = null }
+const scopedAvatarKey = (key) => currentUser ? `${key}_user_${currentUser.id}` : key
+const userAvatar = ref(loadAvatar(scopedAvatarKey('user_avatar'), { type: 'emoji', value: '🙋‍♂️', bg: '' }))
+const aiAvatar = ref(loadAvatar(scopedAvatarKey('ai_avatar'), { type: 'emoji', value: '', bg: '' }))
+const loadRemoteAvatars = async () => {
+  if (!currentUser) return
+  try {
+    const res = await axios.get(`/api/user/preferences/${currentUser.id}`)
+    if (res.data.user_avatar) userAvatar.value = res.data.user_avatar
+    if (res.data.ai_avatar) aiAvatar.value = res.data.ai_avatar
+    localStorage.setItem(scopedAvatarKey('user_avatar'), JSON.stringify(userAvatar.value))
+    localStorage.setItem(scopedAvatarKey('ai_avatar'), JSON.stringify(aiAvatar.value))
+  } catch (e) {
+    console.warn('加载远程头像失败:', e)
+  }
+}
 const avatarStyle = (av) => (av && av.bg ? { background: av.bg } : {})
 const getAiAvatarValue = (av) => (av && av.value ? av.value : (isStrict ? '😤' : '🤖'))
 
@@ -130,6 +148,7 @@ const speakingText = ref('')
 const RecognitionCtor = window.SpeechRecognition || window.webkitSpeechRecognition
 const recognitionSupported = !!RecognitionCtor
 const ttsSupported = 'speechSynthesis' in window
+
 let recognition = null
 let typeTimer = null
 
@@ -174,7 +193,6 @@ const autoResize = () => {
 }
 
 const onInputKeydown = (e) => {
-  // 按上箭头：读取上一次我的回复
   if (e.key === 'ArrowUp' && !e.isComposing) {
     const el = inputRef.value
     const isEmpty = !inputText.value.trim()
@@ -214,7 +232,11 @@ const onChatScroll = () => {
 
 let cachedVoices = []
 const refreshVoices = () => { if (ttsSupported) cachedVoices = window.speechSynthesis.getVoices() }
-if (ttsSupported) { refreshVoices(); window.speechSynthesis.onvoiceschanged = refreshVoices }
+if (ttsSupported) {
+  refreshVoices()
+  window.speechSynthesis.onvoiceschanged = refreshVoices
+}
+
 const pickVoice = () => {
   const list = cachedVoices
   if (!list.length) return null
@@ -225,7 +247,7 @@ const pickVoice = () => {
     const n = `${v.name || ''} ${v.voiceURI || ''}`.toLowerCase()
     if (/xiaoxiao|晓晓/.test(n)) s += 60
     else if (/xiaoyi|晓伊/.test(n)) s += 55
-    else if (/xiaohan|xiaomo|xiaoxuan|xiaomeng/.test(n)) s += 45
+    else if (/xiaohan|xiaomo|xiaoxuan|xiaomeng|晓涵|晓墨/.test(n)) s += 45
     if (/natural|online|neural/.test(n)) s += 40
     if (/tingting|meijia|yaoyao|huihui|female|woman/.test(n)) s += 25
     if (/kangkang|david|mark|zira|desktop/.test(n)) s -= 20
@@ -236,58 +258,61 @@ const pickVoice = () => {
   return pool.slice().sort((a, b) => score(b) - score(a))[0]
 }
 
-const cleanForSpeech = (text) => String(text || '').replace(/\*\*(.+?)\*\*/g, '$1').replace(/`([^`]+)`/g, '$1').replace(/[#>*_~\-]/g, ' ').replace(/\n+/g, '，').replace(/\s+/g, ' ').trim()
+const cleanForSpeech = (text) => {
+  return String(text || '')
+    .replace(/\*\*(.+?)\*\*/g, '$1')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/[#>*_~\-]/g, ' ')
+    .replace(/\n+/g, '，')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
 
 const speak = (text) => {
   if (!ttsSupported || !text) return
   window.speechSynthesis.cancel()
-  const utter = new SpeechSynthesisUtterance(cleanForSpeech(text))
+  const plainText = cleanForSpeech(text)
+  const utter = new SpeechSynthesisUtterance(plainText)
   utter.lang = isEnglish ? 'en-US' : 'zh-CN'
-  utter.rate = 1.35; utter.pitch = 1.05; utter.volume = 1
-  const voice = pickVoice(); if (voice) utter.voice = voice
+  utter.rate = 1.35
+  utter.pitch = 1.05
+  utter.volume = 1
+  const voice = pickVoice()
+  if (voice) utter.voice = voice
   const onDone = () => { speaking.value = false; speakingText.value = '' }
-  utter.onend = onDone; utter.onerror = onDone
+  utter.onend = onDone
+  utter.onerror = onDone
   window.speechSynthesis.speak(utter)
-  speaking.value = true; speakingText.value = text
+  speaking.value = true
+  speakingText.value = text
 }
-const stopSpeak = () => { if (ttsSupported) window.speechSynthesis.cancel(); speaking.value = false; speakingText.value = '' }
-const onReplay = (text) => { if (speaking.value && speakingText.value === text) { stopSpeak(); return } speak(text) }
+
+const stopSpeak = () => {
+  if (ttsSupported) window.speechSynthesis.cancel()
+  speaking.value = false
+  speakingText.value = ''
+}
+const onReplay = (text) => {
+  if (speaking.value && speakingText.value === text) { stopSpeak(); return }
+  speak(text)
+}
 const toggleVoice = () => { voicesOn.value = !voicesOn.value; if (!voicesOn.value) stopSpeak() }
-
-const stopRecognition = () => {
-  if (recognition) { try { recognition.abort() } catch {} }
-  recording.value = false
-}
-
-const stopRecognitionAndWait = () => new Promise((resolve) => {
-  if (!recognition || !recording.value) { recording.value = false; resolve(); return }
-  const r = recognition
-  const prevOnEnd = r.onend
-  let settled = false
-  const finish = () => {
-    if (settled) return
-    settled = true
-    recording.value = false
-    resolve()
-  }
-  r.onend = (e) => { try { prevOnEnd && prevOnEnd(e) } catch {} finish() }
-  setTimeout(finish, 1500)
-  try { r.stop() } catch { finish() }
-})
 
 const toggleRecognition = () => {
   if (!recognitionSupported) return
-  if (recording.value) { stopRecognition(); return }
+  if (recording.value) { recognition && recognition.stop(); return }
   recognition = new RecognitionCtor()
   recognition.lang = isEnglish ? 'en-US' : 'zh-CN'
-  recognition.continuous = false; recognition.interimResults = false
+  recognition.continuous = false
+  recognition.interimResults = false
   recognition.onresult = (event) => {
     const spoken = event.results[0][0].transcript
     inputText.value = inputText.value.trim() ? `${inputText.value.trim()} ${spoken}` : spoken
   }
   recognition.onend = () => { recording.value = false }
   recognition.onerror = () => { recording.value = false }
-  recognition.start(); recording.value = true
+  recognition.start()
+  recording.value = true
 }
 
 const typewrite = (fullText, msgIndex) => new Promise((resolve) => {
@@ -394,7 +419,6 @@ const generateReportAndSave = async () => {
 }
 
 const startNewConversation = async () => {
-  if (recording.value) stopRecognition()
   const hasUser = messages.value.some(m => m.role === 'user')
   if (hasUser && !isFinished.value && sessionId.value) {
     try {
@@ -409,6 +433,7 @@ const startNewConversation = async () => {
 
 onMounted(async () => {
   nextTick(autoResize)
+  loadRemoteAvatars()
   try {
     await initInterview()
     if (voicesOn.value) speak(messages.value[0]?.content)
@@ -418,7 +443,7 @@ onMounted(async () => {
 onUnmounted(() => {
   if (timerInterval) clearInterval(timerInterval)
   if (typeTimer) clearInterval(typeTimer)
-  if (recognition) { try { recognition.abort() } catch {} }
+  if (recognition) recognition.stop()
   stopSpeak()
 })
 
@@ -436,8 +461,6 @@ const startTimer = () => {
 }
 
 const send = async () => {
-  if (recording.value) await stopRecognitionAndWait()
-
   if (!inputText.value.trim() || isLoading.value || isFinished.value) return
   if (isFullMock && timeLeft.value <= 0) { finish(true); return }
 
@@ -458,7 +481,7 @@ const send = async () => {
     await typewrite(reply, aiIdx)
     messages.value[aiIdx].isError = isError
 
-    if (voicesOn.value && !isError) speak(reply)
+    if (voicesOn.value) speak(reply)
     if (serverFinished) { await finish(true, true); return }
   } catch {
     messages.value.push({ role: 'ai', content: '网络开小差了...', isError: true })
@@ -469,7 +492,6 @@ const send = async () => {
 
 const finish = async (isTimeOut = false, skipEndingMsg = false) => {
   if (isFinished.value) return
-  if (recording.value) stopRecognition()
   isFinished.value = true
   stopSpeak()
   if (!skipEndingMsg) {
@@ -489,7 +511,6 @@ const finish = async (isTimeOut = false, skipEndingMsg = false) => {
 
 const exitInterview = async () => {
   if (!confirm(t.value.confirmExit)) return
-  if (recording.value) stopRecognition()
   const hasUser = messages.value.some(m => m.role === 'user')
   if (hasUser && !isFinished.value && sessionId.value) {
     try {
@@ -522,6 +543,10 @@ const exitInterview = async () => {
 .header{padding:18px 25px;display:flex;justify-content:space-between;align-items:center;flex-shrink:0}
 .theme-dark .header{background:rgba(0,0,0,.3);border-bottom:1px solid rgba(255,255,255,.05)}
 .theme-light .header{background:rgba(255,255,255,.5);border-bottom:1px solid #f0f0f0}
+.voice-notice{flex-shrink:0;display:flex;align-items:center;gap:12px;justify-content:center;padding:9px 18px;font-size:12px;line-height:1.5;text-align:center;background:rgba(255,193,7,.14);color:#ffd166;border-bottom:1px solid rgba(255,193,7,.35)}
+.theme-light .voice-notice{background:#fff7e0;color:#a06a00;border-bottom-color:#ffe0a3}
+.voice-notice-link{color:#00f2fe;font-weight:bold;text-decoration:underline;white-space:nowrap}
+.theme-light .voice-notice-link{color:#d68a00}
 .header-left{display:flex;align-items:center;gap:20px}.header-right{display:flex;align-items:center;gap:10px}
 .header h2{margin:0;font-size:18px}.theme-dark .header h2{color:#00f2fe;text-shadow:0 0 10px rgba(0,242,254,.4)}
 .theme-dark.strict-mode .header h2{color:#ff4d6d;text-shadow:0 0 10px rgba(255,8,68,.5)}.theme-light .header h2{color:#FF6B6B}
@@ -547,6 +572,7 @@ const exitInterview = async () => {
 .theme-dark .icon-btn:hover{border-color:#00f2fe;color:#00f2fe}
 .theme-light .icon-btn{background:#f4f7f6;border:1px solid #eee;color:#666}.theme-light .icon-btn:hover{border-color:#4ECDC4;color:#4ECDC4}
 .icon-btn.on{box-shadow:0 0 10px rgba(0,242,254,.4)}
+.icon-btn.disabled,.mic-btn.disabled{opacity:.45;cursor:not-allowed}
 .chat-box{flex:1;padding:20px;overflow-y:auto;display:flex;flex-direction:column;gap:15px}
 .theme-dark .chat-box{background:rgba(0,0,0,.1)}.theme-light .chat-box{background:#fafafa}
 .msg{display:flex;align-items:flex-end;gap:10px;max-width:85%}.ai{align-self:flex-start}.user{align-self:flex-end}

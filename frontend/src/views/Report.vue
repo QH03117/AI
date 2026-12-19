@@ -120,6 +120,7 @@
 <script setup>
 import { ref, onMounted, onUnmounted, computed, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import axios from 'axios'
 import * as echarts from 'echarts'
 
 const route = useRoute()
@@ -136,10 +137,28 @@ const showBottomBtn = ref(false)
 const loadAvatar = (key, fallback) => {
   try { return JSON.parse(localStorage.getItem(key) || 'null') || fallback } catch { return fallback }
 }
-const userAvatar = ref(loadAvatar('user_avatar', { type: 'emoji', value: '🙋‍♂️', bg: '' }))
-const aiAvatar = ref(loadAvatar('ai_avatar', { type: 'emoji', value: '', bg: '' }))
+let currentUser = null
+try { currentUser = JSON.parse(localStorage.getItem('current_user') || 'null') } catch { currentUser = null }
+const scopedAvatarKey = (key) => currentUser ? `${key}_user_${currentUser.id}` : key
+const userAvatar = ref(loadAvatar(scopedAvatarKey('user_avatar'), { type: 'emoji', value: '🙋‍♂️', bg: '' }))
+const aiAvatar = ref(loadAvatar(scopedAvatarKey('ai_avatar'), { type: 'emoji', value: '', bg: '' }))
+const loadRemoteAvatars = async () => {
+  if (!currentUser) return
+  try {
+    const res = await axios.get(`/api/user/preferences/${currentUser.id}`)
+    if (res.data.user_avatar) userAvatar.value = res.data.user_avatar
+    if (res.data.ai_avatar) aiAvatar.value = res.data.ai_avatar
+  } catch (e) {
+    console.warn('加载远程头像失败:', e)
+  }
+}
 const avatarStyle = (av) => (av && av.bg ? { background: av.bg } : {})
 const getAiAvatarValue = (av) => (av && av.value ? av.value : (sessionMeta.value?.style === 'strict' ? '😤' : '🤖'))
+
+const normalizeMessages = (list) =>
+  (Array.isArray(list) ? list : [])
+    .filter((m) => m && m.content)
+    .map((m) => ({ role: m.role === 'user' ? 'user' : 'ai', content: m.content }))
 
 const formatMetaTime = (ts) => {
   if (!ts) return ''
@@ -191,16 +210,29 @@ const scrollToBottom = () => {
   if (el) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
 }
 
-onMounted(() => {
+onMounted(async () => {
+  loadRemoteAvatars()
   const dataStr = localStorage.getItem('interview_report')
   const sessionStr = localStorage.getItem('interview_report_session')
   if (sessionStr) {
     try {
       const session = JSON.parse(sessionStr)
-      chatMessages.value = session.messages || []
+      chatMessages.value = normalizeMessages(session.messages)
       sessionMeta.value = session
       if (session.userAvatar) userAvatar.value = session.userAvatar
       if (session.aiAvatar) aiAvatar.value = session.aiAvatar
+      // 换端登录后本地无对话记录时，从服务端按会话 ID 拉取
+      if (!chatMessages.value.length) {
+        const sid = session.sessionId || session.session_id || session.id
+        if (sid) {
+          try {
+            const res = await axios.get('/api/interview/messages', { params: { session_id: sid } })
+            chatMessages.value = normalizeMessages(res.data?.messages)
+          } catch (e) {
+            console.warn('拉取远程对话记录失败:', e)
+          }
+        }
+      }
     } catch { chatMessages.value = [] }
   }
   if (dataStr) {

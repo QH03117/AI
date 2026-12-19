@@ -287,6 +287,9 @@
                 <span class="config-tag" v-if="item.style">
                   {{ item.style === 'strict' ? '😤 严厉' : '🙂 正常' }}
                 </span>
+                <span class="config-tag" v-if="difficultyLabel(item.difficulty)">
+                  🎯 {{ difficultyLabel(item.difficulty) }}
+                </span>
                 <span class="config-tag" v-if="item.resumeName">
                   📄 {{ item.resumeName }}
                 </span>
@@ -353,8 +356,15 @@ const AI_AVATAR_KEY = 'ai_avatar'
 const loadAvatar = (key, fallback) => {
   try { return JSON.parse(localStorage.getItem(key) || 'null') || fallback } catch { return fallback }
 }
-const userAvatar = ref(loadAvatar(USER_AVATAR_KEY, { type: 'emoji', value: '🙋‍♂️', bg: '' }))
-const aiAvatar = ref(loadAvatar(AI_AVATAR_KEY, { type: 'emoji', value: '', bg: '' }))
+// 已登录用户按账号隔离本地缓存，避免同一浏览器多个账号互相覆盖
+const scopedKey = (key) => currentUser.value ? `${key}_user_${currentUser.value.id}` : key
+const loadLocalAvatars = () => {
+  userAvatar.value = loadAvatar(scopedKey(USER_AVATAR_KEY), { type: 'emoji', value: '🙋‍♂️', bg: '' })
+  aiAvatar.value = loadAvatar(scopedKey(AI_AVATAR_KEY), { type: 'emoji', value: '', bg: '' })
+}
+const userAvatar = ref({ type: 'emoji', value: '🙋‍♂️', bg: '' })
+const aiAvatar = ref({ type: 'emoji', value: '', bg: '' })
+loadLocalAvatars()
 const draftUserAvatar = ref({ ...userAvatar.value })
 const draftAiAvatar = ref({ ...aiAvatar.value })
 const showAvatarModal = ref(false)
@@ -410,20 +420,76 @@ const onAvatarFileChange = async (target, e) => {
     e.target.value = ''
   }
 }
-const saveAvatars = () => {
+const saveAvatars = async () => {
   userAvatar.value = { ...draftUserAvatar.value }
   aiAvatar.value = { ...draftAiAvatar.value }
-  localStorage.setItem(USER_AVATAR_KEY, JSON.stringify(userAvatar.value))
-  localStorage.setItem(AI_AVATAR_KEY, JSON.stringify(aiAvatar.value))
+  localStorage.setItem(scopedKey(USER_AVATAR_KEY), JSON.stringify(userAvatar.value))
+  localStorage.setItem(scopedKey(AI_AVATAR_KEY), JSON.stringify(aiAvatar.value))
+  if (currentUser.value) {
+    try {
+      await axios.post(`${API_BASE}/api/user/preferences`, {
+        user_id: currentUser.value.id,
+        user_avatar: userAvatar.value,
+        ai_avatar: aiAvatar.value
+      })
+    } catch (e) {
+      console.warn('头像同步到服务端失败:', e)
+    }
+  }
   showAvatarModal.value = false
 }
 
 const RESUME_KEY = 'interview_resumes'
 const loadResumes = () => {
-  try { resumeList.value = JSON.parse(localStorage.getItem(RESUME_KEY) || '[]') } catch { resumeList.value = [] }
+  try { resumeList.value = JSON.parse(localStorage.getItem(scopedKey(RESUME_KEY)) || '[]') } catch { resumeList.value = [] }
 }
-const persistResumes = () => localStorage.setItem(RESUME_KEY, JSON.stringify(resumeList.value))
-onMounted(loadResumes)
+const persistResumes = () => localStorage.setItem(scopedKey(RESUME_KEY), JSON.stringify(resumeList.value))
+
+const loadSharedState = async () => {
+  if (!currentUser.value) return
+  loadLocalAvatars()
+  loadResumes()
+  try {
+    const [prefRes, resumeRes] = await Promise.all([
+      axios.get(`${API_BASE}/api/user/preferences/${currentUser.value.id}`),
+      axios.get(`${API_BASE}/api/user/resumes/${currentUser.value.id}`)
+    ])
+    const defaultUser = { type: 'emoji', value: '🙋‍♂️', bg: '' }
+    const defaultAi = { type: 'emoji', value: '', bg: '' }
+    const localUser = { ...userAvatar.value }
+    const localAi = { ...aiAvatar.value }
+    const hasLocalAvatar = JSON.stringify(localUser) !== JSON.stringify(defaultUser) || JSON.stringify(localAi) !== JSON.stringify(defaultAi)
+    if (prefRes.data.user_avatar) userAvatar.value = prefRes.data.user_avatar
+    if (prefRes.data.ai_avatar) aiAvatar.value = prefRes.data.ai_avatar
+    // 老数据迁移：服务端还没有头像设置时，把本机已设置的头像同步上去
+    if (!prefRes.data.user_avatar && !prefRes.data.ai_avatar && hasLocalAvatar) {
+      await axios.post(`${API_BASE}/api/user/preferences`, {
+        user_id: currentUser.value.id, user_avatar: localUser, ai_avatar: localAi
+      })
+    }
+    localStorage.setItem(scopedKey(USER_AVATAR_KEY), JSON.stringify(userAvatar.value))
+    localStorage.setItem(scopedKey(AI_AVATAR_KEY), JSON.stringify(aiAvatar.value))
+
+    const localResumes = resumeList.value.slice()
+    const remoteResumes = Array.isArray(resumeRes.data.resumes) ? resumeRes.data.resumes : []
+    if (!remoteResumes.length && localResumes.length) {
+      // 老数据迁移：把浏览器本地简历导入服务端
+      await axios.post(`${API_BASE}/api/user/resumes/import`, {
+        user_id: currentUser.value.id,
+        resumes: localResumes.filter(r => r.id && r.text).map(r => ({
+          id: r.id, filename: r.filename || '', text: r.text, created_at: r.created_at || ''
+        }))
+      })
+      resumeList.value = localResumes
+    } else {
+      resumeList.value = remoteResumes
+    }
+    persistResumes()
+  } catch (e) {
+    console.warn('加载账号同步数据失败:', e)
+  }
+}
+onMounted(() => { loadResumes(); loadSharedState() })
 
 const toggleTheme = () => {
   isDarkMode.value = !isDarkMode.value
@@ -448,6 +514,7 @@ const submitAuth = async () => {
     if (res.data.user) {
       currentUser.value = res.data.user
       localStorage.setItem('current_user', JSON.stringify(res.data.user))
+      await loadSharedState()
       showAuthModal.value = false
     }
   } catch (e) {
@@ -458,6 +525,8 @@ const submitAuth = async () => {
 const logout = () => {
   currentUser.value = null
   localStorage.removeItem('current_user')
+  loadLocalAvatars()
+  loadResumes()
 }
 
 const toggleLang = () => {
@@ -590,8 +659,14 @@ const onResumeFilesChange = async (e) => {
     try {
       const form = new FormData()
       form.append('file', file)
+      if (currentUser.value) form.append('user_id', String(currentUser.value.id))
       const res = await axios.post(`${API_BASE}/api/interview/upload-resume`, form, { headers: { 'Content-Type': 'multipart/form-data' } })
-      resumeList.value.unshift({ id: res.data.resume_id, filename: file.name, text: res.data.text || '' })
+      if (currentUser.value) {
+        const remote = await axios.get(`${API_BASE}/api/user/resumes/${currentUser.value.id}`)
+        resumeList.value = Array.isArray(remote.data.resumes) ? remote.data.resumes : []
+      } else {
+        resumeList.value.unshift({ id: res.data.resume_id, filename: file.name, text: res.data.text || '' })
+      }
       persistResumes()
     } catch (err) {
       resumeUploadError.value = err.response?.data?.detail || (isEnglish.value ? 'Resume parse failed' : '简历解析失败')
@@ -600,7 +675,17 @@ const onResumeFilesChange = async (e) => {
   resumeUploading.value = false
   e.target.value = ''
 }
-const deleteResume = (id) => { resumeList.value = resumeList.value.filter(r => r.id !== id); persistResumes() }
+const deleteResume = async (id) => {
+  resumeList.value = resumeList.value.filter(r => r.id !== id)
+  persistResumes()
+  if (currentUser.value) {
+    try {
+      await axios.delete(`${API_BASE}/api/user/resumes/${currentUser.value.id}/${id}`)
+    } catch (e) {
+      console.warn('删除服务端简历失败:', e)
+    }
+  }
+}
 
 // ===== 历史报告合并 =====
 const REPORT_RECORDS_KEY = 'interview_report_records_v1'
@@ -616,6 +701,13 @@ const formatDateTime = (ts) => {
   const d = new Date(ts)
   const p = (n) => String(n).padStart(2, '0')
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
+}
+
+const difficultyLabel = (value) => {
+  const d = String(value || '').trim()
+  if (!d || d === 'any') return ''
+  if (!isEnglish.value) return d
+  return { '初级': 'Junior', '中级': 'Mid', '高级': 'Senior' }[d] || d
 }
 
 const parseTimeMs = (ts) => {
@@ -804,7 +896,7 @@ const openHistoryCard = async () => {
   showHistoryModal.value = true
 }
 
-const viewHistoryReport = (item) => {
+const viewHistoryReport = async (item) => {
   const sid = item.session_id || item.sessionId || item.id
   const rawReport = item.report && typeof item.report === 'object' ? item.report : null
   const reportObj = rawReport || {
@@ -822,6 +914,15 @@ const viewHistoryReport = (item) => {
       const found = localRecords.find(r => String(r.sessionId) === String(sid))
       if (found) messages = normalizeMsgs(found.messages)
     } catch {}
+  }
+  // 换端登录时本地没有对话记录，回源到服务端会话消息
+  if (!messages.length && sid) {
+    try {
+      const res = await axios.get(`${API_BASE}/api/interview/messages`, { params: { session_id: sid } })
+      messages = normalizeMsgs(res.data?.messages)
+    } catch (e) {
+      console.warn('拉取远程对话记录失败:', e)
+    }
   }
 
   localStorage.setItem('interview_report', JSON.stringify(reportObj))
