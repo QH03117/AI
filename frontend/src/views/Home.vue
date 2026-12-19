@@ -24,23 +24,25 @@
     </div>
 
     <div class="top-controls">
+      <template v-if="currentUser">
+        <button class="ctrl-btn" @click="logout">
+          👤 {{ currentUser.username }} ({{ isEnglish ? 'Logout' : '退出' }})
+        </button>
+      </template>
+      <template v-else>
+        <button class="ctrl-btn" @click="openAuthModal('login')">
+          🔑 {{ isEnglish ? 'Login / Register' : '登录 / 注册' }}
+        </button>
+      </template>
+
       <button class="ctrl-btn avatar-btn" @click="openAvatarModal">
-        <template v-if="currentUser">
-    <button class="ctrl-btn" @click="logout">
-      👤 {{ currentUser.username }} ({{ isEnglish ? 'Logout' : '退出' }})
-    </button>
-  </template>
-  <template v-else>
-    <button class="ctrl-btn" @click="openAuthModal('login')">
-      🔑 {{ isEnglish ? 'Login / Register' : '登录 / 注册' }}
-    </button>
-  </template>
         <span class="top-avatar" :style="avatarStyle(userAvatar)">
           <img v-if="userAvatar.type === 'image'" :src="userAvatar.value" class="avatar-img" />
           <span v-else>{{ userAvatar.value }}</span>
         </span>
         🎨 {{ isEnglish ? 'Avatar' : '头像' }}
       </button>
+
       <button class="ctrl-btn" @click="toggleLang">{{ isEnglish ? '中' : 'EN' }}</button>
       <button class="ctrl-btn" @click="toggleTheme">
         {{ isDarkMode ? (isEnglish ? '☀️ Light' : '☀️ 切换多巴胺风') : (isEnglish ? '🌙 Dark' : '🌙 切换星空风') }}
@@ -143,8 +145,6 @@
         <h2 class="modal-title">📄 {{ t.resumeModalTitle }}</h2>
         <p class="modal-subtitle">{{ t.resumeModalSubtitle }}</p>
 
-
-
         <label for="resume-file-upload" class="upload-trigger">
           <span class="upload-text-bold">选择文件</span>
           <span class="upload-sub">支持 .txt / .md / .pdf / .docx，可多选</span>
@@ -157,7 +157,6 @@
             @change="onResumeFilesChange"
           />
         </label>
-
 
         <div v-if="resumeUploading" class="resume-status">{{ t.uploading }}</div>
         <div v-if="resumeUploadError" class="resume-status err">{{ resumeUploadError }}</div>
@@ -212,7 +211,7 @@
           <div class="avatar-section-title">{{ isEnglish ? 'AI Interviewer Avatar' : 'AI 面试官头像' }}</div>
           <div class="avatar-preview-large" :style="avatarStyle(draftAiAvatar)">
             <img v-if="draftAiAvatar.type === 'image'" :src="draftAiAvatar.value" class="avatar-img" />
-            <span v-else>{{ draftAiAvatar.value || (isEnglish ? '🤖' : '🤖') }}</span>
+            <span v-else>{{ draftAiAvatar.value || '🤖' }}</span>
           </div>
           <div class="avatar-preset-grid">
             <button v-for="emoji in aiAvatarPresets" :key="emoji" class="avatar-preset-btn"
@@ -239,6 +238,7 @@
         </div>
       </div>
     </div>
+
     <!-- 登录/注册弹窗 -->
     <div class="modal-overlay" v-if="showAuthModal" @click.self="showAuthModal = false">
       <div class="modal-card" :class="isDarkMode ? 'modal-dark' : 'modal-light'">
@@ -264,12 +264,12 @@
         </p>
       </div>
     </div>
+
     <!-- 历史报告弹窗 -->
     <div class="modal-overlay" v-if="showHistoryModal" @click.self="showHistoryModal = false">
       <div class="modal-card history-modal" :class="isDarkMode ? 'modal-dark' : 'modal-light'">
         <h2 class="modal-title">📜 {{ t.historyTitle }}</h2>
         <p class="modal-subtitle">{{ currentUser?.username }} {{ t.historySubtitle }}</p>
-        
 
         <div class="history-list" v-if="historyList.length > 0">
           <div
@@ -278,9 +278,7 @@
             :key="item.session_id || item.sessionId || item.id"
             @click="viewHistoryReport(item)"
           >
-
-
-              <div class="history-info">
+            <div class="history-info">
               <span class="history-job">{{ (item.job_type || item.job) === 'java_backend' ? t.javaTitle : t.webTitle }}</span>
               <div class="history-tags">
                 <span class="config-tag" v-if="item.mode">
@@ -296,7 +294,6 @@
               <span class="history-time">{{ item.created_at }}</span>
             </div>
 
-
             <div class="history-right">
               <div class="history-score">{{ item.total_score }} <small>{{ t.points }}</small></div>
               <button
@@ -307,7 +304,6 @@
             </div>
           </div>
         </div>
-
 
         <div v-else class="history-empty">{{ t.historyEmpty }}</div>
         <div class="modal-actions" style="margin-top: 20px;">
@@ -606,12 +602,14 @@ const onResumeFilesChange = async (e) => {
 }
 const deleteResume = (id) => { resumeList.value = resumeList.value.filter(r => r.id !== id); persistResumes() }
 
-// ===== 历史报告合并（保留原逻辑） =====
+// ===== 历史报告合并 =====
 const REPORT_RECORDS_KEY = 'interview_report_records_v1'
 const DELETED_REPORTS_KEY = 'interview_deleted_report_ids'
+
 const getDeletedIds = () => {
   try { return new Set(JSON.parse(localStorage.getItem(DELETED_REPORTS_KEY) || '[]')) } catch { return new Set() }
 }
+
 const formatDateTime = (ts) => {
   if (!ts) return ''
   if (typeof ts === 'string') return ts
@@ -619,26 +617,46 @@ const formatDateTime = (ts) => {
   const p = (n) => String(n).padStart(2, '0')
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
 }
+
 const parseTimeMs = (ts) => {
   if (!ts) return 0
   if (typeof ts === 'number') return ts
   const s = String(ts).trim()
   if (!s) return 0
-  if (/^\d{10,13}$/.test(s)) { const n = Number(s); return s.length === 10 ? n * 1000 : n }
+  if (/^\d{10,13}$/.test(s)) {
+    const n = Number(s)
+    return s.length === 10 ? n * 1000 : n
+  }
   const t = new Date(s.replace(' ', 'T')).getTime()
   return Number.isNaN(t) ? 0 : t
 }
-const getRemoteSid = (item) => item.session_id || item.sessionId || item.report?.session_id || item.report?.sessionId || ''
+
+const getRemoteSid = (item) => (
+  item.session_id || item.sessionId || item.report?.session_id || item.report?.sessionId || ''
+)
+
+const normalizeMsgs = (list) =>
+  (Array.isArray(list) ? list : [])
+    .filter((m) => m && m.content)
+    .map((m) => ({
+      role: m.role === 'user' ? 'user' : 'ai',
+      content: m.content
+    }))
 
 const buildMergedItem = (remoteItem, localRecord) => {
   const local = localRecord || {}
   const reportObj = remoteItem.report || local.report || null
-  const remoteMsgs = Array.isArray(remoteItem.messages) ? remoteItem.messages : []
-  const localMsgs = Array.isArray(local.messages) ? local.messages : []
-  const messages = remoteMsgs.length > 0 ? remoteMsgs : localMsgs
+
+  const remoteMsgs = normalizeMsgs(remoteItem.messages)
+  const localMsgs = normalizeMsgs(local.messages)
+  const messages = localMsgs.length >= remoteMsgs.length ? localMsgs : remoteMsgs
+
   const jobType = remoteItem.job_type || remoteItem.job || local.job || 'java_backend'
-  const displayTime = remoteItem.created_at || (local.createdAt ? formatDateTime(local.createdAt) : '')
+  const remoteTimeStr = remoteItem.created_at || ''
+  const localTimeStr = local.createdAt ? formatDateTime(local.createdAt) : ''
+  const displayTime = remoteTimeStr || localTimeStr || ''
   const sid = getRemoteSid(remoteItem) || local.sessionId || remoteItem.id
+
   return {
     ...remoteItem,
     id: remoteItem.id || local.backendId || local.sessionId || sid,
@@ -657,6 +675,7 @@ const buildMergedItem = (remoteItem, localRecord) => {
     messages
   }
 }
+
 const buildLocalOnlyItem = (r) => ({
   id: r.backendId || r.sessionId,
   session_id: r.sessionId,
@@ -671,103 +690,8 @@ const buildLocalOnlyItem = (r) => ({
   created_at: formatDateTime(r.createdAt),
   total_score: r.score ?? r.report?.total_score ?? 0,
   report: r.report,
-  messages: r.messages || []
+  messages: normalizeMsgs(r.messages)
 })
-
-const REPORT_RECORDS_KEY = 'interview_report_records_v1'
-const DELETED_REPORTS_KEY = 'interview_deleted_report_ids'
-
-const getDeletedIds = () => {
-  try {
-    return new Set(JSON.parse(localStorage.getItem(DELETED_REPORTS_KEY) || '[]'))
-  } catch {
-    return new Set()
-  }
-}
-
-const formatDateTime = (ts) => {
-  if (!ts) return ''
-  if (typeof ts === 'string') return ts
-  const d = new Date(ts)
-  const p = (n) => String(n).padStart(2, '0')
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
-}
-
-
-
-const parseTimeMs = (ts) => {
-  if (!ts) return 0
-  if (typeof ts === 'number') return ts
-  const s = String(ts).trim()
-  if (!s) return 0
-  if (/^\d{10,13}$/.test(s)) {
-    const n = Number(s)
-    return s.length === 10 ? n * 1000 : n
-  }
-  const t = new Date(s.replace(' ', 'T')).getTime()
-  return Number.isNaN(t) ? 0 : t
-}
-
-const getRemoteSid = (item) => {
-  return (
-    item.session_id ||
-    item.sessionId ||
-    item.report?.session_id ||
-    item.report?.sessionId ||
-    ''
-  )
-}
-
-const buildMergedItem = (remoteItem, localRecord) => {
-  const local = localRecord || {}
-  const reportObj = remoteItem.report || local.report || null
-
-  const remoteMsgs = Array.isArray(remoteItem.messages) ? remoteItem.messages : []
-  const localMsgs = Array.isArray(local.messages) ? local.messages : []
-  const messages = remoteMsgs.length > 0 ? remoteMsgs : localMsgs
-
-  const jobType = remoteItem.job_type || remoteItem.job || local.job || 'java_backend'
-  const remoteTimeStr = remoteItem.created_at || ''
-  const localTimeStr = local.createdAt ? formatDateTime(local.createdAt) : ''
-  const displayTime = remoteTimeStr || localTimeStr || ''
-
-  const sid = getRemoteSid(remoteItem) || local.sessionId || remoteItem.id
-
-  return {
-    ...remoteItem,
-    id: remoteItem.id || local.backendId || local.sessionId || sid,
-    session_id: sid,
-    sessionId: local.sessionId || sid,
-    job_type: jobType,
-    jobLabel: remoteItem.jobLabel || local.jobLabel || '',
-    mode: remoteItem.mode || local.mode || '',
-    style: remoteItem.style || local.style || '',
-    resumeName: remoteItem.resumeName || local.resumeName || '',
-    createdAt: local.createdAt || parseTimeMs(remoteItem.created_at) || Date.now(),
-    created_at: displayTime,
-    total_score: remoteItem.total_score ?? reportObj?.total_score ?? local.score ?? 0,
-    report: reportObj,
-    messages
-  }
-}
-
-const buildLocalOnlyItem = (r) => {
-  return {
-    id: r.backendId || r.sessionId,
-    session_id: r.sessionId,
-    sessionId: r.sessionId,
-    job_type: r.job,
-    jobLabel: r.jobLabel || '',
-    mode: r.mode || '',
-    style: r.style || '',
-    resumeName: r.resumeName || '',
-    createdAt: r.createdAt || Date.now(),
-    created_at: formatDateTime(r.createdAt),
-    total_score: r.score ?? r.report?.total_score ?? 0,
-    report: r.report,
-    messages: r.messages || []
-  }
-}
 
 const openHistoryCard = async () => {
   if (!currentUser.value) {
@@ -779,10 +703,16 @@ const openHistoryCard = async () => {
   let remoteReports = []
   try {
     const res = await axios.get(`${API_BASE}/api/reports/${currentUser.value.id}`)
-    remoteReports = res.data.reports || []
-  } catch {}
+    remoteReports = (res.data?.reports || []).filter(Boolean)
+  } catch (e) {
+    console.warn('拉取远程报告失败，将只用本地记录:', e)
+  }
+
   let localRecords = []
-  try { localRecords = JSON.parse(localStorage.getItem(REPORT_RECORDS_KEY) || '[]') } catch { localRecords = [] }
+  try {
+    const raw = JSON.parse(localStorage.getItem(REPORT_RECORDS_KEY) || '[]')
+    localRecords = Array.isArray(raw) ? raw.filter(Boolean) : []
+  } catch { localRecords = [] }
 
   const dedupMap = new Map()
   localRecords.forEach((r) => {
@@ -796,20 +726,36 @@ const openHistoryCard = async () => {
 
   const localPool = localRecords.slice()
   const usedLocalKeys = new Set()
+
   const findLocalForRemote = (item) => {
     const remoteSid = getRemoteSid(item)
     if (remoteSid) {
-      const idx = localPool.findIndex(r => !usedLocalKeys.has(String(r.sessionId)) && String(r.sessionId) === String(remoteSid))
-      if (idx >= 0) { const r = localPool[idx]; usedLocalKeys.add(String(r.sessionId)); return r }
+      const idx = localPool.findIndex(
+        r => !usedLocalKeys.has(String(r.sessionId)) && String(r.sessionId) === String(remoteSid)
+      )
+      if (idx >= 0) {
+        const r = localPool[idx]
+        usedLocalKeys.add(String(r.sessionId))
+        return r
+      }
     }
     if (item.id) {
-      const idx = localPool.findIndex(r => !usedLocalKeys.has(String(r.sessionId)) && r.backendId && String(r.backendId) === String(item.id))
-      if (idx >= 0) { const r = localPool[idx]; usedLocalKeys.add(String(r.sessionId)); return r }
+      const idx = localPool.findIndex(
+        r => !usedLocalKeys.has(String(r.sessionId)) && r.backendId && String(r.backendId) === String(item.id)
+      )
+      if (idx >= 0) {
+        const r = localPool[idx]
+        usedLocalKeys.add(String(r.sessionId))
+        return r
+      }
     }
+
     const remoteJob = item.job_type || item.job
     const remoteScore = item.total_score ?? item.report?.total_score
     const remoteTime = parseTimeMs(item.created_at || item.createdAt)
-    let best = null, bestDiff = Infinity
+    let best = null
+    let bestDiff = Infinity
+
     localPool.forEach((r) => {
       const key = String(r.sessionId || '')
       if (!key || usedLocalKeys.has(key)) return
@@ -818,21 +764,31 @@ const openHistoryCard = async () => {
       const rTime = Number(r.createdAt || 0)
       if (remoteTime && rTime) {
         const diff = Math.abs(rTime - remoteTime)
-        if (diff <= 12 * 60 * 60 * 1000 && diff < bestDiff) { bestDiff = diff; best = r }
+        if (diff <= 12 * 60 * 60 * 1000 && diff < bestDiff) {
+          bestDiff = diff
+          best = r
+        }
       }
     })
-    if (best) { usedLocalKeys.add(String(best.sessionId)); return best }
+
+    if (best) {
+      usedLocalKeys.add(String(best.sessionId))
+      return best
+    }
     return null
   }
 
   const merged = new Map()
+
   remoteReports.forEach((item) => {
+    if (!item) return
     const sid = getRemoteSid(item) || item.id
     if (!sid) return
     const key = String(sid)
     if (merged.has(key)) return
     merged.set(key, buildMergedItem(item, findLocalForRemote(item)))
   })
+
   localRecords.forEach((r) => {
     const sid = String(r.sessionId || '')
     if (!sid || usedLocalKeys.has(sid) || merged.has(sid)) return
@@ -840,7 +796,9 @@ const openHistoryCard = async () => {
   })
 
   const deletedIds = getDeletedIds()
-  const list = Array.from(merged.values()).filter(item => !deletedIds.has(String(item.session_id || item.sessionId || item.id || '')))
+  const list = Array.from(merged.values()).filter(
+    item => !deletedIds.has(String(item.session_id || item.sessionId || item.id || ''))
+  )
   list.sort((a, b) => parseTimeMs(b.created_at) - parseTimeMs(a.created_at))
   historyList.value = list
   showHistoryModal.value = true
@@ -848,15 +806,24 @@ const openHistoryCard = async () => {
 
 const viewHistoryReport = (item) => {
   const sid = item.session_id || item.sessionId || item.id
-  const reportObj = item.report || item
-  let messages = Array.isArray(item.messages) ? item.messages : []
+  const rawReport = item.report && typeof item.report === 'object' ? item.report : null
+  const reportObj = rawReport || {
+    total_score: item.total_score ?? 0,
+    dimensions: item.dimensions || { technical_accuracy: 0, knowledge_depth: 0, logic: 0, job_matching: 0 },
+    highlights: item.highlights || [],
+    weaknesses: item.weaknesses || [],
+    suggestions: item.suggestions || []
+  }
+
+  let messages = normalizeMsgs(item.messages)
   if (!messages.length) {
     try {
       const localRecords = JSON.parse(localStorage.getItem(REPORT_RECORDS_KEY) || '[]')
       const found = localRecords.find(r => String(r.sessionId) === String(sid))
-      if (found && Array.isArray(found.messages)) messages = found.messages
+      if (found) messages = normalizeMsgs(found.messages)
     } catch {}
   }
+
   localStorage.setItem('interview_report', JSON.stringify(reportObj))
   localStorage.setItem('interview_report_session', JSON.stringify({
     sessionId: sid,
@@ -870,6 +837,7 @@ const viewHistoryReport = (item) => {
     report: reportObj,
     createdAt: item.createdAt || item.created_at || Date.now()
   }))
+
   showHistoryModal.value = false
   router.push({ path: '/report', query: { theme: isDarkMode.value ? 'dark' : 'light', lang: isEnglish.value ? 'en' : 'zh' } })
 }
@@ -879,27 +847,9 @@ const deleteHistoryReport = async (item) => {
   const sid = rawSid != null ? String(rawSid) : ''
   const ok = confirm(isEnglish.value ? 'Delete this report?' : '确定删除这份历史报告吗？')
   if (!ok) return
-  historyList.value = historyList.value.filter(x => String(x.session_id || x.sessionId || x.id || '') !== sid)
-  const deletedIds = getDeletedIds(); deletedIds.add(sid)
-  localStorage.setItem(DELETED_REPORTS_KEY, JSON.stringify(Array.from(deletedIds)))
-  try {
-    const records = JSON.parse(localStorage.getItem(REPORT_RECORDS_KEY) || '[]')
-    localStorage.setItem(REPORT_RECORDS_KEY, JSON.stringify(records.filter(r => String(r.sessionId || '') !== sid)))
-  } catch {}
-  try { if (item.id) await axios.delete(`${API_BASE}/api/reports/${item.id}`) } catch {}
-}
-
-
-
-
-const deleteHistoryReport = async (item) => {
-  const rawSid = item.session_id || item.sessionId || item.id
-  const sid = rawSid != null ? String(rawSid) : ''
-  const ok = confirm(isEnglish.value ? 'Delete this report?' : '确定删除这份历史报告吗？')
-  if (!ok) return
 
   historyList.value = historyList.value.filter(
-    (x) => String(x.session_id || x.sessionId || x.id || '') !== sid
+    x => String(x.session_id || x.sessionId || x.id || '') !== sid
   )
 
   const deletedIds = getDeletedIds()
@@ -908,19 +858,13 @@ const deleteHistoryReport = async (item) => {
 
   try {
     const records = JSON.parse(localStorage.getItem(REPORT_RECORDS_KEY) || '[]')
-    localStorage.setItem(
-      REPORT_RECORDS_KEY,
-      JSON.stringify(records.filter((r) => String(r.sessionId || '') !== sid))
-    )
+    localStorage.setItem(REPORT_RECORDS_KEY, JSON.stringify(records.filter(r => String(r.sessionId || '') !== sid)))
   } catch {}
 
   try {
     if (item.id) await axios.delete(`${API_BASE}/api/reports/${item.id}`)
   } catch {}
 }
-
-
-
 </script>
 
 <style scoped>
@@ -1052,36 +996,9 @@ const deleteHistoryReport = async (item) => {
 .config-tag{font-size:11px;padding:2px 8px;border-radius:10px;background:rgba(0,242,254,.12);color:#00f2fe;white-space:nowrap}
 .theme-light .config-tag{background:#fff5b8;color:#d68a00}
 
-.auth-form {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  margin-bottom: 18px;
-}
-.modal-input {
-  padding: 12px 16px;
-  border-radius: 12px;
-  border: 1px solid rgba(150,150,150,.35);
-  font-size: 14px;
-  text-align: center;
-  outline: none;
-  background: rgba(255,255,255,.08);
-  color: inherit;
-}
-.modal-light .modal-input {
-  background: #f4f7f6;
-  color: #333;
-}
-.auth-error {
-  color: #ff4d4f;
-  font-size: 12px;
-  margin: 0;
-}
-.switch-auth {
-  margin-top: 14px;
-  font-size: 12px;
-  cursor: pointer;
-  text-decoration: underline;
-  opacity: 0.8;
-}
+.auth-form{display:flex;flex-direction:column;gap:14px;margin-bottom:18px}
+.modal-input{padding:12px 16px;border-radius:12px;border:1px solid rgba(150,150,150,.35);font-size:14px;text-align:center;outline:none;background:rgba(255,255,255,.08);color:inherit}
+.modal-light .modal-input{background:#f4f7f6;color:#333}
+.auth-error{color:#ff4d4f;font-size:12px;margin:0}
+.switch-auth{margin-top:14px;font-size:12px;cursor:pointer;text-decoration:underline;opacity:.8}
 </style>
