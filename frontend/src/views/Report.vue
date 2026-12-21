@@ -55,7 +55,9 @@
 
       <div class="report-config-bar" v-if="sessionMeta">
         <span class="config-pill" v-if="sessionMeta.jobLabel || sessionMeta.job">
-          {{ sessionMeta.jobLabel || (sessionMeta.job === 'java_backend' ? (isEnglish ? 'Java Backend' : 'Java 后端工程师') : (isEnglish ? 'Web Frontend' : 'Web 前端工程师')) }}
+          {{ isEnglish
+            ? (sessionMeta.job === 'java_backend' ? 'Java Backend Engineer' : 'Web Frontend Engineer')
+            : (sessionMeta.jobLabel || (sessionMeta.job === 'java_backend' ? 'Java 后端工程师' : 'Web 前端工程师')) }}
         </span>
         <span class="config-pill" v-if="sessionMeta.mode">
           {{ sessionMeta.mode === 'full_mock' ? (isEnglish ? '🎯 Full Mock' : '🎯 完全模拟面试') : (isEnglish ? '♾️ Infinite' : '♾️ 无限模式') }}
@@ -64,7 +66,13 @@
           {{ sessionMeta.style === 'strict' ? (isEnglish ? '😤 Strict' : '😤 严厉模式') : (isEnglish ? '🙂 Normal' : '🙂 正常模式') }}
         </span>
         <span class="config-pill" v-if="difficultyLabel">🎯 {{ difficultyLabel }}</span>
-        <span class="config-pill" v-if="sessionMeta.resumeName">📄 {{ sessionMeta.resumeName }}</span>
+        
+        
+        <span class="config-pill" v-if="sessionMeta.resumeName || sessionMeta.resume_filename">
+          📄 {{ sessionMeta.resumeName || sessionMeta.resume_filename }}
+        </span>
+        
+        
         <span class="config-pill" v-if="sessionMeta.createdAt">🕒 {{ formatMetaTime(sessionMeta.createdAt) }}</span>
       </div>
 
@@ -219,6 +227,15 @@ onMounted(async () => {
       const session = JSON.parse(sessionStr)
       chatMessages.value = normalizeMessages(session.messages)
       sessionMeta.value = session
+
+      
+      sessionMeta.value = {
+        ...session,
+        resumeName: session.resumeName || session.resume_filename || '',
+        resumeId: session.resumeId || session.resume_id || ''
+      }
+
+
       if (session.userAvatar) userAvatar.value = session.userAvatar
       if (session.aiAvatar) aiAvatar.value = session.aiAvatar
       // 换端登录后本地无对话记录时，从服务端按会话 ID 拉取
