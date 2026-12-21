@@ -282,17 +282,25 @@
               <span class="history-job">{{ (item.job_type || item.job) === 'java_backend' ? t.javaTitle : t.webTitle }}</span>
               <div class="history-tags">
                 <span class="config-tag" v-if="item.mode">
-                  {{ item.mode === 'full_mock' ? '🎯 完全模拟' : '♾️ 无限模式' }}
+                  {{ item.mode === 'full_mock'
+                    ? (isEnglish ? '🎯 Full Mock' : '🎯 完全模拟')
+                    : (isEnglish ? '♾️ Infinite' : '♾️ 无限模式') }}
                 </span>
                 <span class="config-tag" v-if="item.style">
-                  {{ item.style === 'strict' ? '😤 严厉' : '🙂 正常' }}
+                  {{ item.style === 'strict'
+                    ? (isEnglish ? '😤 Strict' : '😤 严厉')
+                    : (isEnglish ? '🙂 Normal' : '🙂 正常') }}
                 </span>
                 <span class="config-tag" v-if="difficultyLabel(item.difficulty)">
                   🎯 {{ difficultyLabel(item.difficulty) }}
                 </span>
-                <span class="config-tag" v-if="item.resumeName">
-                  📄 {{ item.resumeName }}
+
+
+                <span class="config-tag" v-if="resolveResumeName(item)">
+                  📄 {{ resolveResumeName(item) }}
                 </span>
+
+
               </div>
               <span class="history-time">{{ item.created_at }}</span>
             </div>
@@ -735,6 +743,30 @@ const normalizeMsgs = (list) =>
       content: m.content
     }))
 
+
+
+const resolveResumeName = (item) => {
+  if (!item) return ''
+  const direct =
+    item.resumeName ||
+    item.resume_filename ||
+    item.resumeFilename ||
+    item.resume?.filename ||
+    item.resume?.name
+  if (direct) return direct
+
+  const rid = item.resumeId || item.resume_id || item.resume?.id
+  if (rid && Array.isArray(resumeList.value)) {
+    const found = resumeList.value.find(
+      r => String(r.id || r.resume_id) === String(rid)
+    )
+    if (found) return found.filename || found.resume_filename || ''
+  }
+  return ''
+}
+
+
+
 const buildMergedItem = (remoteItem, localRecord) => {
   const local = localRecord || {}
   const reportObj = remoteItem.report || local.report || null
@@ -759,7 +791,21 @@ const buildMergedItem = (remoteItem, localRecord) => {
     mode: remoteItem.mode || local.mode || '',
     style: remoteItem.style || local.style || '',
     difficulty: remoteItem.difficulty || local.difficulty || '',
-    resumeName: remoteItem.resumeName || local.resumeName || '',
+
+
+    resumeId:
+      remoteItem.resume_id ||
+      remoteItem.resumeId ||
+      local.resumeId ||
+      local.resume_id ||
+      '',
+    resumeName:
+      resolveResumeName(remoteItem) ||
+      local.resumeName ||
+      local.resume_filename ||
+      '',
+
+
     createdAt: local.createdAt || parseTimeMs(remoteItem.created_at) || Date.now(),
     created_at: displayTime,
     total_score: remoteItem.total_score ?? reportObj?.total_score ?? local.score ?? 0,
@@ -777,7 +823,12 @@ const buildLocalOnlyItem = (r) => ({
   mode: r.mode || '',
   style: r.style || '',
   difficulty: r.difficulty || '',
-  resumeName: r.resumeName || '',
+
+
+  resumeId: r.resumeId || r.resume_id || '',
+  resumeName: resolveResumeName(r) || r.resumeName || r.resume_filename || '',
+  
+  
   createdAt: r.createdAt || Date.now(),
   created_at: formatDateTime(r.createdAt),
   total_score: r.score ?? r.report?.total_score ?? 0,
@@ -933,7 +984,12 @@ const viewHistoryReport = async (item) => {
     mode: item.mode || '',
     style: item.style || '',
     difficulty: item.difficulty || '',
-    resumeName: item.resumeName || '',
+
+
+    resumeId: item.resumeId || item.resume_id || '',
+    resumeName: resolveResumeName(item),
+
+    
     messages,
     report: reportObj,
     createdAt: item.createdAt || item.created_at || Date.now()

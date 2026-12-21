@@ -274,7 +274,7 @@ const speak = (text) => {
   const plainText = cleanForSpeech(text)
   const utter = new SpeechSynthesisUtterance(plainText)
   utter.lang = isEnglish ? 'en-US' : 'zh-CN'
-  utter.rate = 1.35
+  utter.rate = isEnglish ? 1.0 : 1.35
   utter.pitch = 1.05
   utter.volume = 1
   const voice = pickVoice()
@@ -342,7 +342,14 @@ const saveReportRecord = ({ sid, report, msgs, backendId, createdAt, difficultyV
     jobLabel: job === 'java_backend' ? 'Java 后端工程师' : 'Web 前端工程师',
     mode, style: isStrict ? 'strict' : 'normal', difficulty: difficultyValue || '',
     resumeName: selectedResume.value?.filename || '', createdAt: existing?.createdAt || createdAt || Date.now(),
-    score: report?.total_score ?? 0, report, messages: msgs
+    
+    
+    score: report?.total_score ?? 0,
+    report,
+    messages: msgs,
+    resumeId: selectedResume.value?.id || '',
+
+
   }
   if (idx >= 0) records[idx] = record; else records.unshift(record)
   localStorage.setItem(REPORT_RECORDS_KEY, JSON.stringify(records))
@@ -411,6 +418,11 @@ const generateReportAndSave = async () => {
     jobLabel: job === 'java_backend' ? 'Java 后端工程师' : 'Web 前端工程师',
     mode, style: isStrict ? 'strict' : 'normal', difficulty: difficultyValue,
     resumeName: selectedResume.value?.filename || '', messages: msgs, report,
+    
+
+    resumeId: selectedResume.value?.id || '',
+
+
     createdAt: backendCreatedAt || Date.now(),
     userAvatar: userAvatar.value, aiAvatar: aiAvatar.value
   }))
