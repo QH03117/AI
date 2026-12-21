@@ -18,14 +18,11 @@
           <button v-if="ttsSupported" class="icon-btn" :class="{ on: voicesOn }" :title="t.voiceSwitch" @click="toggleVoice">
             {{ voicesOn ? '🔊' : '🔇' }}
           </button>
-
-
           <button class="icon-btn" :title="t.newChat" @click="startNewConversation">➕</button>
           <div v-if="isFullMock" class="timer" :class="{ 'timer-warning': timeLeft <= 60 }">
             <span class="timer-ico">⏱️</span><span>{{ formattedTime }}</span>
           </div>
           <div v-else class="timer infinite-tag">♾️{{ t.infiniteTag }}</div>
-
           <button class="exit-btn" @click="exitInterview">{{ t.exit }}</button>
         </div>
       </div>
@@ -39,10 +36,13 @@
 
           <div class="bubble" v-html="formatText(msg.content)"></div>
 
-          <button v-if="msg.role === 'ai' && ttsSupported" class="replay-btn"
+          <button
+            v-if="msg.role === 'ai' && ttsSupported"
+            class="replay-btn"
             :class="{ active: speaking && speakingText === msg.content }"
             :title="speaking && speakingText === msg.content ? t.stop : t.replay"
-            @click="onReplay(msg.content)">{{ speaking && speakingText === msg.content ? '⏹' : '🔊' }}</button>
+            @click="onReplay(msg.content)"
+          >{{ speaking && speakingText === msg.content ? '⏹' : '🔊' }}</button>
 
           <div v-if="msg.role === 'user'" class="avatar user-avatar" :style="avatarStyle(userAvatar)">
             <img v-if="userAvatar.type === 'image'" :src="userAvatar.value" class="avatar-img" />
@@ -64,7 +64,6 @@
         <button v-show="showBottomBtn" class="float-btn" :title="t.backToBottom" @click="scrollToBottom">⬇️</button>
       </div>
 
-      
       <div class="input-area">
         <textarea ref="inputRef" v-model="inputText" rows="1" @input="autoResize" @keydown="onInputKeydown"
           :placeholder="t.inputPlaceholder" :disabled="isLoading || isFinished || timeExpired"></textarea>
@@ -77,7 +76,6 @@
     </div>
   </div>
 </template>
-
 
 <script setup>
 import { ref, onMounted, onUnmounted, computed, nextTick, watch } from 'vue'
@@ -101,11 +99,27 @@ const difficultyLabel = computed(() => {
   return { '初级': 'Junior', '中级': 'Mid', '高级': 'Senior' }[difficulty] || difficulty
 })
 
+// 头像
 const loadAvatar = (key, fallback) => {
   try { return JSON.parse(localStorage.getItem(key) || 'null') || fallback } catch { return fallback }
 }
-const userAvatar = ref(loadAvatar('user_avatar', { type: 'emoji', value: '🙋‍♂️', bg: '' }))
-const aiAvatar = ref(loadAvatar('ai_avatar', { type: 'emoji', value: '', bg: '' }))
+let currentUser = null
+try { currentUser = JSON.parse(localStorage.getItem('current_user') || 'null') } catch { currentUser = null }
+const scopedAvatarKey = (key) => currentUser ? `${key}_user_${currentUser.id}` : key
+const userAvatar = ref(loadAvatar(scopedAvatarKey('user_avatar'), { type: 'emoji', value: '🙋‍♂️', bg: '' }))
+const aiAvatar = ref(loadAvatar(scopedAvatarKey('ai_avatar'), { type: 'emoji', value: '', bg: '' }))
+const loadRemoteAvatars = async () => {
+  if (!currentUser) return
+  try {
+    const res = await axios.get(`/api/user/preferences/${currentUser.id}`)
+    if (res.data.user_avatar) userAvatar.value = res.data.user_avatar
+    if (res.data.ai_avatar) aiAvatar.value = res.data.ai_avatar
+    localStorage.setItem(scopedAvatarKey('user_avatar'), JSON.stringify(userAvatar.value))
+    localStorage.setItem(scopedAvatarKey('ai_avatar'), JSON.stringify(aiAvatar.value))
+  } catch (e) {
+    console.warn('加载远程头像失败:', e)
+  }
+}
 const avatarStyle = (av) => (av && av.bg ? { background: av.bg } : {})
 const getAiAvatarValue = (av) => (av && av.value ? av.value : (isStrict ? '😤' : '🤖'))
 
@@ -134,6 +148,7 @@ const speakingText = ref('')
 const RecognitionCtor = window.SpeechRecognition || window.webkitSpeechRecognition
 const recognitionSupported = !!RecognitionCtor
 const ttsSupported = 'speechSynthesis' in window
+
 let recognition = null
 let typeTimer = null
 
@@ -145,50 +160,20 @@ const formattedTime = computed(() => {
 
 const dict = {
   zh: {
-    interviewTitle: 'AI 智能模拟面试',
-    interviewOnline: '面试官在线',
-    strictInterviewer: '严厉面试官在线（高压模式）',
-    infiniteTag: '无限模式',
-    exit: '退出',
-    send: '发送',
-    finish: '结束',
-    thinking: '正在思考...',
-    inputPlaceholder: '大胆说出你的答案吧...',
-    confirmExit: '确定要退出当前面试吗？未完成的记录将不会生成报告。',
-    timeUp: '面试时间到！正在为你生成报告...',
-    isGenerating: '正在生成报告，请稍候...',
-    reportFail: '报告生成失败，可能触发了限流。',
-    reportRetryTip: '报告生成失败，请再次点击“结束”按钮重新生成报告。',
-    voiceSwitch: 'AI 语音播报开关',
-    newChat: '新建对话',
-    mic: '语音输入',
-    replay: '重新朗读',
-    stop: '停止朗读',
-    backToTop: '回到顶部',
-    backToBottom: '回到底部'
+    interviewTitle: 'AI 智能模拟面试', interviewOnline: '面试官在线', strictInterviewer: '严厉面试官在线（高压模式）',
+    infiniteTag: '无限模式', exit: '退出', send: '发送', finish: '结束', thinking: '正在思考...',
+    inputPlaceholder: '大胆说出你的答案吧...', confirmExit: '确定要退出当前面试吗？未完成的记录将不会生成报告。',
+    timeUp: '面试时间到！正在为你生成报告...', isGenerating: '正在生成报告，请稍候...', reportFail: '报告生成失败，可能触发了限流。',
+    voiceSwitch: 'AI 语音播报开关', newChat: '新建对话', mic: '语音输入', replay: '重新朗读', stop: '停止朗读',
+    backToTop: '回到顶部', backToBottom: '回到底部'
   },
   en: {
-    interviewTitle: 'AI Mock Interview',
-    interviewOnline: 'Interviewer Online',
-    strictInterviewer: 'Strict Interviewer Online',
-    infiniteTag: 'Infinite',
-    exit: 'Exit',
-    send: 'Send',
-    finish: 'Finish',
-    thinking: 'Thinking...',
-    inputPlaceholder: 'Type your answer here...',
-    confirmExit: 'Are you sure you want to exit? The report will not be generated.',
-    timeUp: 'Time is up! Generating your report...',
-    isGenerating: 'Generating report, please wait...',
-    reportFail: 'Failed to generate report. Please try again.',
-    reportRetryTip: 'Report generation failed. Please click Finish again to regenerate.',
-    voiceSwitch: 'Toggle AI voice',
-    newChat: 'New chat',
-    mic: 'Voice input',
-    replay: 'Replay',
-    stop: 'Stop speaking',
-    backToTop: 'Back to top',
-    backToBottom: 'Scroll to bottom'
+    interviewTitle: 'AI Mock Interview', interviewOnline: 'Interviewer Online', strictInterviewer: 'Strict Interviewer Online',
+    infiniteTag: 'Infinite', exit: 'Exit', send: 'Send', finish: 'Finish', thinking: 'Thinking...',
+    inputPlaceholder: 'Type your answer here...', confirmExit: 'Are you sure you want to exit? The report will not be generated.',
+    timeUp: 'Time is up! Generating your report...', isGenerating: 'Generating report, please wait...', reportFail: 'Failed to generate report. Please try again.',
+    voiceSwitch: 'Toggle AI voice', newChat: 'New chat', mic: 'Voice input', replay: 'Replay', stop: 'Stop speaking',
+    backToTop: 'Back to top', backToBottom: 'Scroll to bottom'
   }
 }
 const t = computed(() => (isEnglish ? dict.en : dict.zh))
@@ -196,10 +181,7 @@ const t = computed(() => (isEnglish ? dict.en : dict.zh))
 const escapeHtml = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 const formatText = (text) => {
   if (!text) return ''
-  return escapeHtml(text)
-    .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
-    .replace(/`([^`]+)`/g, '<code>$1</code>')
-    .replace(/\n/g, '<br>')
+  return escapeHtml(text).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>').replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\n/g, '<br>')
 }
 
 const autoResize = () => {
@@ -209,7 +191,28 @@ const autoResize = () => {
   el.style.height = Math.min(el.scrollHeight, MAX_INPUT_HEIGHT) + 'px'
   el.style.overflowY = el.scrollHeight > MAX_INPUT_HEIGHT ? 'auto' : 'hidden'
 }
+
 const onInputKeydown = (e) => {
+  if (e.key === 'ArrowUp' && !e.isComposing) {
+    const el = inputRef.value
+    const isEmpty = !inputText.value.trim()
+    const atStart = !el || (el.selectionStart === 0 && el.selectionEnd === 0)
+    if (isEmpty || atStart) {
+      const lastUserMsg = [...messages.value].reverse().find(m => m.role === 'user' && m.content)
+      if (lastUserMsg) {
+        e.preventDefault()
+        inputText.value = lastUserMsg.content
+        nextTick(() => {
+          autoResize()
+          if (inputRef.value) {
+            inputRef.value.selectionStart = inputRef.value.selectionEnd = inputRef.value.value.length
+          }
+        })
+        return
+      }
+    }
+  }
+
   if (e.key === 'Enter' && !e.shiftKey) {
     if (e.isComposing || e.keyCode === 229) return
     e.preventDefault()
@@ -218,10 +221,7 @@ const onInputKeydown = (e) => {
 }
 watch(inputText, () => nextTick(autoResize))
 
-const scrollToBottom = async () => {
-  await nextTick()
-  if (chatBoxRef.value) chatBoxRef.value.scrollTop = chatBoxRef.value.scrollHeight
-}
+const scrollToBottom = async () => { await nextTick(); if (chatBoxRef.value) chatBoxRef.value.scrollTop = chatBoxRef.value.scrollHeight }
 const scrollToTop = () => { if (chatBoxRef.value) chatBoxRef.value.scrollTop = 0 }
 const onChatScroll = () => {
   const el = chatBoxRef.value
@@ -258,14 +258,15 @@ const pickVoice = () => {
   return pool.slice().sort((a, b) => score(b) - score(a))[0]
 }
 
-const cleanForSpeech = (text) =>
-  String(text || '')
+const cleanForSpeech = (text) => {
+  return String(text || '')
     .replace(/\*\*(.+?)\*\*/g, '$1')
     .replace(/`([^`]+)`/g, '$1')
     .replace(/[#>*_~\-]/g, ' ')
     .replace(/\n+/g, '，')
     .replace(/\s+/g, ' ')
     .trim()
+}
 
 const speak = (text) => {
   if (!ttsSupported || !text) return
@@ -273,8 +274,8 @@ const speak = (text) => {
   const plainText = cleanForSpeech(text)
   const utter = new SpeechSynthesisUtterance(plainText)
   utter.lang = isEnglish ? 'en-US' : 'zh-CN'
-  utter.rate = 1.35     
-  utter.pitch = 1.05    
+  utter.rate = 1.35
+  utter.pitch = 1.05
   utter.volume = 1
   const voice = pickVoice()
   if (voice) utter.voice = voice
@@ -283,9 +284,8 @@ const speak = (text) => {
   utter.onerror = onDone
   window.speechSynthesis.speak(utter)
   speaking.value = true
-  speakingText.value = text  
+  speakingText.value = text
 }
-
 
 const stopSpeak = () => {
   if (ttsSupported) window.speechSynthesis.cancel()
@@ -296,10 +296,7 @@ const onReplay = (text) => {
   if (speaking.value && speakingText.value === text) { stopSpeak(); return }
   speak(text)
 }
-const toggleVoice = () => {
-  voicesOn.value = !voicesOn.value
-  if (!voicesOn.value) stopSpeak()
-}
+const toggleVoice = () => { voicesOn.value = !voicesOn.value; if (!voicesOn.value) stopSpeak() }
 
 const toggleRecognition = () => {
   if (!recognitionSupported) return
@@ -318,180 +315,129 @@ const toggleRecognition = () => {
   recording.value = true
 }
 
-const typewrite = (fullText, msgIndex) =>
-  new Promise((resolve) => {
-    let i = 0
-    messages.value[msgIndex].content = ''
-    if (typeTimer) clearInterval(typeTimer)
-    const total = (fullText || '').length
-    const step = Math.max(1, Math.ceil(total / 35))
-    typeTimer = setInterval(() => {
-      i += step
-      messages.value[msgIndex].content = fullText.slice(0, i)
-      scrollToBottom()
-      if (i >= total) {
-        clearInterval(typeTimer)
-        typeTimer = null
-        messages.value[msgIndex].content = fullText
-        resolve()
-      }
-    }, 20)
-  })
+const typewrite = (fullText, msgIndex) => new Promise((resolve) => {
+  let i = 0
+  messages.value[msgIndex].content = ''
+  if (typeTimer) clearInterval(typeTimer)
+  const total = (fullText || '').length
+  if (total === 0) { resolve(); return }
+  const step = Math.max(1, Math.ceil(total / 35))
+  typeTimer = setInterval(() => {
+    i += step
+    messages.value[msgIndex].content = fullText.slice(0, i)
+    scrollToBottom()
+    if (i >= total) { clearInterval(typeTimer); typeTimer = null; messages.value[msgIndex].content = fullText; resolve() }
+  }, 20)
+})
 
 const REPORT_RECORDS_KEY = 'interview_report_records_v1'
-const getReportRecords = () => {
-  try { return JSON.parse(localStorage.getItem(REPORT_RECORDS_KEY) || '[]') } catch { return [] }
-}
-
+const getReportRecords = () => { try { return JSON.parse(localStorage.getItem(REPORT_RECORDS_KEY) || '[]') } catch { return [] } }
 const saveReportRecord = ({ sid, report, msgs, backendId, createdAt, difficultyValue }) => {
   const key = String(sid || '')
   const records = getReportRecords()
   const idx = records.findIndex(r => String(r.sessionId) === key)
   const existing = idx >= 0 ? records[idx] : null
   const record = {
-    sessionId: key,
-    backendId: backendId || existing?.backendId || '',
-    job,
+    sessionId: key, backendId: backendId || existing?.backendId || '', job,
     jobLabel: job === 'java_backend' ? 'Java 后端工程师' : 'Web 前端工程师',
-    mode,
-    style: isStrict ? 'strict' : 'normal',
-    difficulty: difficultyValue || '',
-    resumeName: selectedResume.value?.filename || '',
-    createdAt: existing?.createdAt || createdAt || Date.now(),
-    score: report?.total_score ?? 0,
-    report,
-    messages: msgs
+    mode, style: isStrict ? 'strict' : 'normal', difficulty: difficultyValue || '',
+    resumeName: selectedResume.value?.filename || '', createdAt: existing?.createdAt || createdAt || Date.now(),
+    score: report?.total_score ?? 0, report, messages: msgs
   }
-  if (idx >= 0) records[idx] = record
-  else records.unshift(record)
+  if (idx >= 0) records[idx] = record; else records.unshift(record)
   localStorage.setItem(REPORT_RECORDS_KEY, JSON.stringify(records))
   return record
 }
 
-const getDialogSnapshot = () =>
-  messages.value
-    .filter(m => m.content && !m.content.includes('正在生成报告') && !m.content.includes('面试时间到'))
-    .map(m => ({ role: m.role, content: m.content }))
+// 报告快照：过滤错误占位消息 + 去重连续重复的用户回答
+const getDialogSnapshot = () => {
+  const raw = messages.value.filter(m =>
+    m.content &&
+    !m.isError &&
+    !m.content.includes('正在生成报告') &&
+    !m.content.includes('面试时间到')
+  )
+  const cleaned = []
+  for (const m of raw) {
+    const content = m.content.trim()
+    if (!content) continue
+    if (
+      m.role === 'user' &&
+      cleaned.length &&
+      cleaned[cleaned.length - 1].role === 'user' &&
+      cleaned[cleaned.length - 1].content.trim() === content
+    ) {
+      continue
+    }
+    cleaned.push({ role: m.role, content: m.content })
+  }
+  return cleaned
+}
 
 const initInterview = async () => {
   const res = await axios.post(`${API_BASE}/api/interview/start`, {
-    job_type: job,
-    style: isStrict ? 'strict' : 'normal',
-    lang: isEnglish ? 'en' : 'zh',
-    mode,
+    job_type: job, style: isStrict ? 'strict' : 'normal', lang: isEnglish ? 'en' : 'zh', mode,
     difficulty: difficulty === 'any' ? '' : difficulty,
-    resume_id: selectedResume.value?.id || '',
-    resume_text: selectedResume.value?.text || ''
+    resume_id: selectedResume.value?.id || '', resume_text: selectedResume.value?.text || ''
   })
   sessionId.value = res.data.session_id
   messages.value.push({ role: 'ai', content: res.data.message })
   scrollToBottom()
-
-  if (isFullMock && res.data.duration_minutes) {
-    timeLeft.value = res.data.duration_minutes * 60
-    startTimer()
-  } else {
-    timeLeft.value = 0
-  }
+  if (isFullMock && res.data.duration_minutes) { timeLeft.value = res.data.duration_minutes * 60; startTimer() }
+  else { timeLeft.value = 0 }
 }
 
 const generateReportAndSave = async () => {
   const user = JSON.parse(localStorage.getItem('current_user') || 'null')
   const userId = user?.id || 1
 
-  let lastError = null
-  for (let attempt = 0; attempt < 3; attempt++) {
-    try {
-      const res = await axios.post(
-        `${API_BASE}/api/interview/report?session_id=${sessionId.value}&job_type=${job}&user_id=${userId}`
-      )
-
-      if (res.data?.error || !res.data?.report) {
-        throw new Error(res.data?.error || '报告生成失败')
-      }
-
-      const report = res.data.report
-      const msgs = getDialogSnapshot()
-      const backendId = res.data?.id || res.data?.report_id || res.data?.report?.id || ''
-      const backendCreatedAt = res.data?.created_at || res.data?.report?.created_at || ''
-      const difficultyValue = res.data?.difficulty || (difficulty === 'any' ? '' : difficulty)
-
-      localStorage.setItem('interview_report', JSON.stringify(report))
-      localStorage.setItem(
-        'interview_report_session',
-        JSON.stringify({
-          sessionId: sessionId.value,
-          backendId,
-          job,
-          jobLabel: job === 'java_backend' ? 'Java 后端工程师' : 'Web 前端工程师',
-          mode,
-          style: isStrict ? 'strict' : 'normal',
-          difficulty: difficultyValue,
-          resumeName: selectedResume.value?.filename || '',
-          messages: msgs,
-          report,
-          createdAt: backendCreatedAt || Date.now(),
-          userAvatar: userAvatar.value,
-          aiAvatar: aiAvatar.value
-        })
-      )
-
-      saveReportRecord({
-        sid: sessionId.value,
-        report,
-        msgs,
-        backendId,
-        createdAt: backendCreatedAt || Date.now(),
-        difficultyValue
-      })
-
-      return report
-    } catch (e) {
-      lastError = e
-      if (attempt < 2) {
-        await new Promise(resolve => setTimeout(resolve, 2000))
-      }
-    }
+  const res = await axios.post(
+    `${API_BASE}/api/interview/report?session_id=${sessionId.value}&job_type=${job}&user_id=${userId}`
+  )
+  const data = res.data || {}
+  const report = data.report || (data.dimensions || data.total_score != null ? data : null)
+  if (!report || typeof report !== 'object') {
+    throw new Error('报告数据为空')
   }
-  throw lastError || new Error('报告生成失败')
+
+  const msgs = getDialogSnapshot()
+  const backendId = data.id || data.report_id || data.report?.id || ''
+  const backendCreatedAt = data.created_at || data.report?.created_at || ''
+  const difficultyValue = data.difficulty || (difficulty === 'any' ? '' : difficulty)
+
+  localStorage.setItem('interview_report', JSON.stringify(report))
+  localStorage.setItem('interview_report_session', JSON.stringify({
+    sessionId: sessionId.value, backendId, job,
+    jobLabel: job === 'java_backend' ? 'Java 后端工程师' : 'Web 前端工程师',
+    mode, style: isStrict ? 'strict' : 'normal', difficulty: difficultyValue,
+    resumeName: selectedResume.value?.filename || '', messages: msgs, report,
+    createdAt: backendCreatedAt || Date.now(),
+    userAvatar: userAvatar.value, aiAvatar: aiAvatar.value
+  }))
+  saveReportRecord({ sid: sessionId.value, report, msgs, backendId, createdAt: backendCreatedAt || Date.now(), difficultyValue })
+  return report
 }
 
 const startNewConversation = async () => {
   const hasUser = messages.value.some(m => m.role === 'user')
   if (hasUser && !isFinished.value && sessionId.value) {
     try {
-      isFinished.value = true
-      stopSpeak()
-      isLoading.value = true
+      isFinished.value = true; stopSpeak(); isLoading.value = true
       await generateReportAndSave()
-    } catch (e) {
-      console.warn('新建对话前生成上一轮报告失败', e)
-    } finally {
-      isLoading.value = false
-    }
+    } catch (e) { console.warn('新建对话前生成上一轮报告失败', e) }
+    finally { isLoading.value = false }
   }
-  messages.value = []
-  inputText.value = ''
-  sessionId.value = ''
-  isFinished.value = false
-  timeExpired.value = false
-  stopSpeak()
-  try {
-    await initInterview()
-  } catch {
-    alert('后端连接失败，请检查服务是否启动！')
-  }
+  messages.value = []; inputText.value = ''; sessionId.value = ''; isFinished.value = false; timeExpired.value = false; stopSpeak()
+  try { await initInterview() } catch { alert('后端连接失败，请检查服务是否启动！') }
 }
-
 
 onMounted(async () => {
   nextTick(autoResize)
+  loadRemoteAvatars()
   try {
     await initInterview()
     if (voicesOn.value) speak(messages.value[0]?.content)
-  } catch {
-    alert('后端连接失败，请检查服务是否启动！')
-  }
+  } catch { alert('后端连接失败，请检查服务是否启动！') }
 })
 
 onUnmounted(() => {
@@ -507,11 +453,8 @@ const startTimer = () => {
     if (timeLeft.value > 0) {
       timeLeft.value--
       if (timeLeft.value === 0) {
-        clearInterval(timerInterval)
-        timeExpired.value = true
-        if (!isLoading.value && !isFinished.value) {
-          finish(true)
-        }
+        clearInterval(timerInterval); timeExpired.value = true
+        if (!isLoading.value && !isFinished.value) finish(true)
       }
     }
   }, 1000)
@@ -519,10 +462,7 @@ const startTimer = () => {
 
 const send = async () => {
   if (!inputText.value.trim() || isLoading.value || isFinished.value) return
-  if (isFullMock && timeLeft.value <= 0) {
-    finish(true)
-    return
-  }
+  if (isFullMock && timeLeft.value <= 0) { finish(true); return }
 
   messages.value.push({ role: 'user', content: inputText.value })
   const text = inputText.value
@@ -531,91 +471,56 @@ const send = async () => {
   scrollToBottom()
 
   try {
-    const res = await axios.post(`${API_BASE}/api/interview/chat`, {
-      session_id: sessionId.value,
-      user_text: text
-    })
+    const res = await axios.post(`${API_BASE}/api/interview/chat`, { session_id: sessionId.value, user_text: text })
     const reply = res.data.reply
     const serverFinished = !!res.data.is_finished
+    const isError = !!res.data.is_error
 
-    messages.value.push({ role: 'ai', content: '' })
+    messages.value.push({ role: 'ai', content: '', isError })
     const aiIdx = messages.value.length - 1
     await typewrite(reply, aiIdx)
+    messages.value[aiIdx].isError = isError
 
     if (voicesOn.value) speak(reply)
-
-    if (serverFinished) {
-      await finish(true, true)
-      return
-    }
+    if (serverFinished) { await finish(true, true); return }
   } catch {
-    messages.value.push({ role: 'ai', content: '网络开小差了...' })
-  } finally {
-    isLoading.value = false
-  }
+    messages.value.push({ role: 'ai', content: '网络开小差了...', isError: true })
+  } finally { isLoading.value = false }
 
-  if (isFullMock && timeExpired.value && !isFinished.value) {
-    finish(true)
-  }
+  if (isFullMock && timeExpired.value && !isFinished.value) finish(true)
 }
-
-
 
 const finish = async (isTimeOut = false, skipEndingMsg = false) => {
   if (isFinished.value) return
   isFinished.value = true
   stopSpeak()
-
   if (!skipEndingMsg) {
-    const ending = isTimeOut ? t.value.timeUp : t.value.isGenerating
-    messages.value.push({ role: 'ai', content: ending })
+    messages.value.push({ role: 'ai', content: isTimeOut ? t.value.timeUp : t.value.isGenerating })
     scrollToBottom()
   }
-
   isLoading.value = true
   try {
     await generateReportAndSave()
     setTimeout(() => {
-      router.push({
-        path: '/report',
-        query: { theme: isDarkMode ? 'dark' : 'light', lang: isEnglish ? 'en' : 'zh' }
-      })
+      router.push({ path: '/report', query: { theme: isDarkMode ? 'dark' : 'light', lang: isEnglish ? 'en' : 'zh' } })
     }, 1000)
-  } catch (e) {
-    console.error('报告生成失败', e)
-    alert(t.value.reportFail)
-    isFinished.value = false
-    messages.value.push({ role: 'ai', content: t.value.reportRetryTip })
-    scrollToBottom()
-  } finally {
-    isLoading.value = false
-  }
+  } catch {
+    alert(t.value.reportFail); isFinished.value = false
+  } finally { isLoading.value = false }
 }
 
 const exitInterview = async () => {
   if (!confirm(t.value.confirmExit)) return
-
   const hasUser = messages.value.some(m => m.role === 'user')
   if (hasUser && !isFinished.value && sessionId.value) {
     try {
-      isFinished.value = true
-      stopSpeak()
-      isLoading.value = true
+      isFinished.value = true; stopSpeak(); isLoading.value = true
       await generateReportAndSave()
-    } catch (e) {
-      console.warn('退出时生成报告失败', e)
-    } finally {
-      isLoading.value = false
-    }
+    } catch (e) { console.warn('退出时生成报告失败', e) }
+    finally { isLoading.value = false }
   }
-
-  router.push({
-    path: '/',
-    query: { theme: isDarkMode ? 'dark' : 'light', lang: isEnglish ? 'en' : 'zh' }
-  })
+  router.push({ path: '/', query: { theme: isDarkMode ? 'dark' : 'light', lang: isEnglish ? 'en' : 'zh' } })
 }
-
-
 </script>
 
 <style scoped>
@@ -638,6 +543,10 @@ const exitInterview = async () => {
 .header{padding:18px 25px;display:flex;justify-content:space-between;align-items:center;flex-shrink:0}
 .theme-dark .header{background:rgba(0,0,0,.3);border-bottom:1px solid rgba(255,255,255,.05)}
 .theme-light .header{background:rgba(255,255,255,.5);border-bottom:1px solid #f0f0f0}
+.voice-notice{flex-shrink:0;display:flex;align-items:center;gap:12px;justify-content:center;padding:9px 18px;font-size:12px;line-height:1.5;text-align:center;background:rgba(255,193,7,.14);color:#ffd166;border-bottom:1px solid rgba(255,193,7,.35)}
+.theme-light .voice-notice{background:#fff7e0;color:#a06a00;border-bottom-color:#ffe0a3}
+.voice-notice-link{color:#00f2fe;font-weight:bold;text-decoration:underline;white-space:nowrap}
+.theme-light .voice-notice-link{color:#d68a00}
 .header-left{display:flex;align-items:center;gap:20px}.header-right{display:flex;align-items:center;gap:10px}
 .header h2{margin:0;font-size:18px}.theme-dark .header h2{color:#00f2fe;text-shadow:0 0 10px rgba(0,242,254,.4)}
 .theme-dark.strict-mode .header h2{color:#ff4d6d;text-shadow:0 0 10px rgba(255,8,68,.5)}.theme-light .header h2{color:#FF6B6B}
@@ -663,6 +572,7 @@ const exitInterview = async () => {
 .theme-dark .icon-btn:hover{border-color:#00f2fe;color:#00f2fe}
 .theme-light .icon-btn{background:#f4f7f6;border:1px solid #eee;color:#666}.theme-light .icon-btn:hover{border-color:#4ECDC4;color:#4ECDC4}
 .icon-btn.on{box-shadow:0 0 10px rgba(0,242,254,.4)}
+.icon-btn.disabled,.mic-btn.disabled{opacity:.45;cursor:not-allowed}
 .chat-box{flex:1;padding:20px;overflow-y:auto;display:flex;flex-direction:column;gap:15px}
 .theme-dark .chat-box{background:rgba(0,0,0,.1)}.theme-light .chat-box{background:#fafafa}
 .msg{display:flex;align-items:flex-end;gap:10px;max-width:85%}.ai{align-self:flex-start}.user{align-self:flex-end}
