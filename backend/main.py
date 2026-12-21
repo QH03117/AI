@@ -229,7 +229,8 @@ def init_db():
     cursor.execute("""CREATE TABLE IF NOT EXISTS reports (
         id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, session_id TEXT, job_type TEXT,
         total_score INTEGER, report_json TEXT, created_at TEXT, difficulty TEXT DEFAULT '',
-        mode TEXT DEFAULT '', style TEXT DEFAULT '')""")
+        mode TEXT DEFAULT '', style TEXT DEFAULT '',
+        resume_id TEXT DEFAULT '', resume_filename TEXT DEFAULT '')""")
     cursor.execute("PRAGMA table_info(reports)")
     cols = [r[1] for r in cursor.fetchall()]
     if "difficulty" not in cols:
@@ -238,25 +239,47 @@ def init_db():
         cursor.execute("ALTER TABLE reports ADD COLUMN mode TEXT DEFAULT ''")
     if "style" not in cols:
         cursor.execute("ALTER TABLE reports ADD COLUMN style TEXT DEFAULT ''")
-    # 兼容旧数据：用会话元数据回填模式/风格/难度，避免换端登录后标签丢失
-    for report_id, sid in cursor.execute(
-        "SELECT id, session_id FROM reports WHERE mode IS NULL OR mode = '' OR style IS NULL OR style = ''"
-    ).fetchall():
+    if "resume_id" not in cols:
+        cursor.execute("ALTER TABLE reports ADD COLUMN resume_id TEXT DEFAULT ''")
+    if "resume_filename" not in cols:
+        cursor.execute("ALTER TABLE reports ADD COLUMN resume_filename TEXT DEFAULT ''")
+    # 兼容旧数据：用会话元数据回填模式/风格/难度/简历信息，避免换端登录后标签丢失
+    old_rows = cursor.execute(
+        """SELECT id, session_id FROM reports
+           WHERE mode IS NULL OR mode = ''
+              OR style IS NULL OR style = ''
+              OR resume_filename IS NULL OR resume_filename = ''"""
+    ).fetchall()
+
+    for report_id, sid in old_rows:
+        meta = {}
         meta_row = cursor.execute(
             "SELECT content FROM messages WHERE session_id = ? AND role = 'system_meta' ORDER BY id ASC LIMIT 1",
             (sid,),
         ).fetchone()
-        if not meta_row:
-            continue
-        try:
-            meta = json.loads(meta_row[0])
-        except Exception:
-            continue
+
+        if meta_row and meta_row[0]:
+            try:
+                parsed = json.loads(meta_row[0])
+                if isinstance(parsed, dict):
+                    meta = parsed
+            except Exception:
+                meta = {}
+
         cursor.execute(
             """UPDATE reports SET mode = ?, style = ?,
-               difficulty = CASE WHEN difficulty IS NULL OR difficulty = '' THEN ? ELSE difficulty END
+               difficulty = CASE WHEN difficulty IS NULL OR difficulty = '' THEN ? ELSE difficulty END,
+               resume_id = CASE WHEN resume_id IS NULL OR resume_id = '' THEN ? ELSE resume_id END,
+               resume_filename = CASE WHEN resume_filename IS NULL OR resume_filename = '' THEN ? ELSE resume_filename END
                WHERE id = ?""",
-            (meta.get("mode", ""), meta.get("style", ""), meta.get("difficulty", ""), report_id),
+            (
+                meta.get("mode", ""),
+                meta.get("style", ""),
+                meta.get("difficulty", ""),
+                meta.get("resume_id", ""),
+                meta.get("resume_filename", ""),
+                report_id,
+            ),
         )
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     cursor.execute(
@@ -326,6 +349,9 @@ def build_welcome_msg(lang: str, style: str, has_resume: bool, ref_questions: li
     if ref_questions:
         q0 = (ref_questions[0].get("question") or "").strip()
         q0 = re.sub(r"\s+", " ", q0)
+        # 方案B：英文模式不直接拼接中文题干，改由后续 LLM 用英文重述考点
+        if lang == "en" and re.search(r"[\u4e00-\u9fff]", q0):
+            q0 = ""
 
     if lang == "en":
         if style == "strict":
@@ -592,15 +618,21 @@ async def start_interview(request: StartRequest):
     difficulty = normalize_difficulty(request.difficulty)
 
     resume_text = ""
+    resume_filename = ""
     if request.resume_id:
         if request.resume_id in RESUME_STORE:
             resume_text = RESUME_STORE[request.resume_id]["text"]
+            resume_filename = RESUME_STORE[request.resume_id].get("filename", "") or ""
         else:
             conn = sqlite3.connect("interview.db")
-            row = conn.execute("SELECT text FROM user_resumes WHERE id = ?", (request.resume_id,)).fetchone()
+            row = conn.execute(
+                "SELECT text, filename FROM user_resumes WHERE id = ?",
+                (request.resume_id,),
+            ).fetchone()
             conn.close()
             if row:
                 resume_text = row[0]
+                resume_filename = row[1] or ""
     if not resume_text and request.resume_text:
         resume_text = request.resume_text.strip()
     resume_text = resume_text[:3500]
@@ -613,12 +645,25 @@ async def start_interview(request: StartRequest):
         duration_minutes = 0
         target_questions = 0
 
-    start_time = time.time()
-    ref_questions = pick_reference_questions(job_type, 6 if mode == "full_mock" else 5, difficulty)
-    q_lines = [f"- {q.get('question')} | 考点：{q.get('points')}" for q in ref_questions]
-    q_text = "\n".join(q_lines)
+        start_time = time.time()
+        ref_questions = pick_reference_questions(job_type, 6 if mode == "full_mock" else 5, difficulty)
 
-    kb_text = get_kb_context(job_type, f"{job_type} 核心技术栈 常见面试考点 优秀回答范例 {difficulty}", top_k=2)
+        if lang == "en":
+            # 方案B：中文题库只作为考点参考，不直接把中文题干当英文题输出
+            q_lines = []
+            for q in ref_questions:
+                question = (q.get("question") or "").strip()
+                points = (q.get("points") or "").strip()
+                if re.search(r"[\u4e00-\u9fff]", question) or re.search(r"[\u4e00-\u9fff]", points):
+                    q_lines.append(f"- Topic/knowledge point (Chinese reference only): {points or question}")
+                else:
+                    q_lines.append(f"- Reference question: {question} | Points: {points}")
+            q_text = "\n".join(q_lines)
+        else:
+            q_lines = [f"- {q.get('question')} | 考点：{q.get('points')}" for q in ref_questions]
+            q_text = "\n".join(q_lines)
+
+        kb_text = get_kb_context(job_type, f"{job_type} 核心技术栈 常见面试考点 优秀回答范例 {difficulty}", top_k=2)
 
     if lang == "en":
         mode_rule = (
@@ -626,7 +671,8 @@ async def start_interview(request: StartRequest):
             if mode == "full_mock"
             else "This is Infinite Mode: no time or question limit. Keep following up until the candidate explicitly asks to end."
         )
-        diff_rule = f"The interview difficulty is '{difficulty}'. Focus on questions of this difficulty." if difficulty else ""
+        diff_en = {"初级": "junior", "中级": "intermediate", "高级": "senior"}.get(difficulty, difficulty)
+        diff_rule = f"The interview difficulty is '{diff_en}'. Focus on questions of this difficulty." if difficulty else ""
         resume_rule = f"Candidate resume summary:\n{resume_text}" if resume_text else ""
         style_rule = (
             "You are an extremely strict, high-pressure, fast-paced senior interviewer. Do not praise easily; if answers are vague or memorized, point it out and dig into fundamentals."
@@ -635,8 +681,9 @@ async def start_interview(request: StartRequest):
         )
         system_prompt = f"""{style_rule}
 Target role: {job_type}.
-CRITICAL: You MUST conduct the entire interview in English. Always reply in English only. Do not output Chinese.
-Randomly selected question bank:
+CRITICAL: You MUST conduct the entire interview in English. Always reply in English only. Do not output Chinese characters under any circumstances.
+The reference question bank and knowledge reference below may be in Chinese. They are for TOPIC/KNOWLEDGE POINT REFERENCE ONLY. You MUST understand them and translate/rephrase them into natural English before asking. If no English version exists, create an equivalent English question covering the same knowledge point. NEVER copy Chinese text into your reply.
+Reference question bank / knowledge points:
 {q_text}
 
 Knowledge reference:
@@ -694,6 +741,8 @@ Ask only one question at a time. Do NOT output category/difficulty tags like [pr
         "duration_minutes": duration_minutes,
         "target_questions": target_questions,
         "start_time": start_time,
+        "resume_id": request.resume_id or "",
+        "resume_filename": resume_filename,
         "resume_text": resume_text,
     }
     save_message(session_id, "system_meta", json.dumps(meta, ensure_ascii=False))
@@ -776,32 +825,62 @@ async def chat(request: ChatRequest):
         if m["role"] == "system":
             content = m["content"]
             if kb_context and not kb_injected:
-                content += f"\n\n【本轮知识库参考（简短）】\n{kb_context}"
+                if lang == "en":
+                    content += f"\n\n[Knowledge reference for this turn (brief; may be in Chinese, use as reference only and reply in English)]\n{kb_context}"
+                else:
+                    content += f"\n\n【本轮知识库参考（简短）】\n{kb_context}"
                 kb_injected = True
             llm_messages.append({"role": "system", "content": content})
         elif m["role"] in ("user", "assistant"):
             llm_messages.append({"role": m["role"], "content": m["content"]})
     if kb_context and not kb_injected:
-        llm_messages.insert(0, {"role": "system", "content": f"【知识库参考】\n{kb_context}"})
+        if lang == "en":
+            llm_messages.insert(0, {"role": "system", "content": f"[Knowledge reference (may be in Chinese; reference only, reply in English)]\n{kb_context}"})
+        else:
+            llm_messages.insert(0, {"role": "system", "content": f"【知识库参考】\n{kb_context}"})
 
-    if difficulty:
-        llm_messages.append({"role": "system", "content": f"当前面试难度为：{difficulty}。请按该难度控制追问深度。"})
-    if lang == "en":
-        llm_messages.append({"role": "system", "content": "CRITICAL: You MUST reply strictly in English only. Do not use any Chinese characters."})
+        if difficulty:
+            if lang == "en":
+                diff_en = {"初级": "junior", "中级": "intermediate", "高级": "senior"}.get(difficulty, difficulty)
+                llm_messages.append({
+                    "role": "system",
+                    "content": f"Current interview difficulty: {diff_en}. Control the depth of follow-up questions accordingly."
+                })
+            else:
+                llm_messages.append({
+                    "role": "system",
+                    "content": f"当前面试难度为：{difficulty}。请按该难度控制追问深度。"
+                })
 
-    llm_messages.append({
-        "role": "system",
-        "content": "每次只问一个问题，回复完整简洁，控制在合理长度内；不要输出 [project/初级]、[technical/初级] 等分类或难度标签。"
-    })
+        if lang == "en":
+            llm_messages.append({
+                "role": "system",
+                "content": "CRITICAL: You MUST reply strictly in English only. Do not use any Chinese characters. Reference question bank/knowledge may be in Chinese; understand it and express your question in English."
+            })
+            llm_messages.append({
+                "role": "system",
+                "content": "Ask only ONE question at a time. Keep the reply complete and concise within a reasonable length. Do NOT output category/difficulty tags like [project/初级] or [technical/Junior]. Reply strictly in English."
+            })
+        else:
+            llm_messages.append({
+                "role": "system",
+                "content": "每次只问一个问题，回复完整简洁，控制在合理长度内；不要输出 [project/初级]、[technical/初级] 等分类或难度标签。"
+            })
 
     if mode == "full_mock":
         remaining = max(0, target_questions - user_count)
         elapsed = time.time() - start_time
         left_min = max(0, int((duration_minutes * 60 - elapsed) // 60))
-        llm_messages.append({
-            "role": "system",
-            "content": f"当前第 {user_count} 轮候选人回答。计划最多 {target_questions} 题，剩余约 {remaining} 题；剩余约 {left_min} 分钟。只问一个问题；若剩余为 0，本轮回答后不再提问。"
-        })
+        if lang == "en":
+            llm_messages.append({
+                "role": "system",
+                "content": f"This is round {user_count} of the candidate's answers. Planned max {target_questions} questions, about {remaining} remaining; about {left_min} minutes left. Ask only one question; if remaining is 0, do not ask another question after this round. Reply in English only."
+            })
+        else:
+            llm_messages.append({
+                "role": "system",
+                "content": f"当前第 {user_count} 轮候选人回答。计划最多 {target_questions} 题，剩余约 {remaining} 题；剩余约 {left_min} 分钟。只问一个问题；若剩余为 0，本轮回答后不再提问。"
+            })
 
     def call_llm(msgs):
         last_err = None
@@ -847,7 +926,8 @@ async def chat(request: ChatRequest):
         }
 
 # ===== 生成报告（严格防杜撰/防虚高） =====
-def save_report_db(user_id, session_id, job_type, report_data, difficulty, mode="", style=""):
+def save_report_db(user_id, session_id, job_type, report_data, difficulty,
+                   mode="", style="", resume_id="", resume_filename=""):
     if not user_id:
         return None, None
     conn = sqlite3.connect("interview.db")
@@ -855,7 +935,8 @@ def save_report_db(user_id, session_id, job_type, report_data, difficulty, mode=
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     cursor.execute(
         """INSERT INTO reports (user_id, session_id, job_type, total_score, report_json,
-           created_at, difficulty, mode, style) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        created_at, difficulty, mode, style, resume_id, resume_filename)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         (
             user_id,
             session_id,
@@ -866,6 +947,8 @@ def save_report_db(user_id, session_id, job_type, report_data, difficulty, mode=
             difficulty,
             mode,
             style,
+            resume_id,
+            resume_filename,
         ),
     )
     report_id = cursor.lastrowid
@@ -894,6 +977,8 @@ async def generate_report(session_id: str, user_id: int = 1, job_type: str = "ja
     mode = meta.get("mode", "infinite")
     difficulty = meta.get("difficulty", "")
     resume_text = meta.get("resume_text", "")
+    resume_id = meta.get("resume_id", "")
+    resume_filename = meta.get("resume_filename", "")
 
     clean_hist = sanitize_history(history)
     raw_user_msgs = [m["content"] for m in clean_hist if m["role"] == "user"]
@@ -934,7 +1019,10 @@ async def generate_report(session_id: str, user_id: int = 1, job_type: str = "ja
                     "准备一段自我介绍和 1-2 个核心项目，梳理技术难点与解决方案",
                 ],
             }
-        report_id, now = save_report_db(user_id, session_id, job_type, report_data, difficulty, mode, style)
+        report_id, now = save_report_db(
+            user_id, session_id, job_type, report_data,
+            difficulty, mode, style, resume_id, resume_filename
+        )
         return {"report": report_data, "difficulty": difficulty, "id": report_id, "created_at": now}
 
     chat_text = ""
@@ -1108,7 +1196,10 @@ Interview transcript:
     except Exception as e:
         print(f"报告校准异常: {e}")
 
-    report_id, now = save_report_db(user_id, session_id, job_type, report_data, difficulty, mode, style)
+    report_id, now = save_report_db(
+        user_id, session_id, job_type, report_data,
+        difficulty, mode, style, resume_id, resume_filename
+    )
     return {"report": report_data, "difficulty": difficulty, "id": report_id, "created_at": now}
 
 @app.get("/api/reports/{user_id}")
@@ -1117,7 +1208,8 @@ async def get_user_reports(user_id: int):
     cursor = conn.cursor()
     cursor.execute(
         """SELECT id, session_id, job_type, total_score, report_json, created_at,
-           difficulty, mode, style FROM reports WHERE user_id = ? ORDER BY id DESC""",
+        difficulty, mode, style, resume_id, resume_filename
+        FROM reports WHERE user_id = ? ORDER BY id DESC""",
         (user_id,),
     )
     rows = cursor.fetchall()
@@ -1130,7 +1222,7 @@ async def get_user_reports(user_id: int):
             report_obj = {}
         # 兜底：历史数据若尚未回填，仍可从会话元数据取回标签
         meta = {}
-        if not (r[7] and r[8]):
+        if not (r[7] and r[8]) or not r[9] or not r[10]:
             meta_conn = sqlite3.connect("interview.db")
             meta_row = meta_conn.execute(
                 "SELECT content FROM messages WHERE session_id = ? AND role = 'system_meta' ORDER BY id ASC LIMIT 1",
@@ -1152,6 +1244,8 @@ async def get_user_reports(user_id: int):
             "difficulty": r[6] or meta.get("difficulty", ""),
             "mode": r[7] or meta.get("mode", ""),
             "style": r[8] or meta.get("style", ""),
+            "resume_id": r[9] or meta.get("resume_id", ""),
+            "resume_filename": r[10] or meta.get("resume_filename", ""),
         })
     return {"reports": result}
 
