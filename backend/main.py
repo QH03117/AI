@@ -645,25 +645,25 @@ async def start_interview(request: StartRequest):
         duration_minutes = 0
         target_questions = 0
 
-        start_time = time.time()
-        ref_questions = pick_reference_questions(job_type, 6 if mode == "full_mock" else 5, difficulty)
+    start_time = time.time()
+    ref_questions = pick_reference_questions(job_type, 6 if mode == "full_mock" else 5, difficulty)
 
-        if lang == "en":
-            # 方案B：中文题库只作为考点参考，不直接把中文题干当英文题输出
-            q_lines = []
-            for q in ref_questions:
-                question = (q.get("question") or "").strip()
-                points = (q.get("points") or "").strip()
-                if re.search(r"[\u4e00-\u9fff]", question) or re.search(r"[\u4e00-\u9fff]", points):
-                    q_lines.append(f"- Topic/knowledge point (Chinese reference only): {points or question}")
-                else:
-                    q_lines.append(f"- Reference question: {question} | Points: {points}")
-            q_text = "\n".join(q_lines)
+    q_lines = []
+    for q in ref_questions:
+        question = (q.get("question") or "").strip()
+        points = (q.get("points") or "").strip()
+        if lang == "en" and (
+            re.search(r"[\u4e00-\u9fff]", question)
+            or re.search(r"[\u4e00-\u9fff]", points)
+        ):
+            q_lines.append(
+                f"- Topic/knowledge point (Chinese reference only; translate into English before asking): {points or question}"
+            )
         else:
-            q_lines = [f"- {q.get('question')} | 考点：{q.get('points')}" for q in ref_questions]
-            q_text = "\n".join(q_lines)
+            q_lines.append(f"- {question} | 考点：{points}")
+    q_text = "\n".join(q_lines)
 
-        kb_text = get_kb_context(job_type, f"{job_type} 核心技术栈 常见面试考点 优秀回答范例 {difficulty}", top_k=2)
+    kb_text = get_kb_context(job_type, f"{job_type} 核心技术栈 常见面试考点 优秀回答范例 {difficulty}", top_k=2)
 
     if lang == "en":
         mode_rule = (
@@ -833,39 +833,40 @@ async def chat(request: ChatRequest):
             llm_messages.append({"role": "system", "content": content})
         elif m["role"] in ("user", "assistant"):
             llm_messages.append({"role": m["role"], "content": m["content"]})
+
     if kb_context and not kb_injected:
         if lang == "en":
             llm_messages.insert(0, {"role": "system", "content": f"[Knowledge reference (may be in Chinese; reference only, reply in English)]\n{kb_context}"})
         else:
             llm_messages.insert(0, {"role": "system", "content": f"【知识库参考】\n{kb_context}"})
 
-        if difficulty:
-            if lang == "en":
-                diff_en = {"初级": "junior", "中级": "intermediate", "高级": "senior"}.get(difficulty, difficulty)
-                llm_messages.append({
-                    "role": "system",
-                    "content": f"Current interview difficulty: {diff_en}. Control the depth of follow-up questions accordingly."
-                })
-            else:
-                llm_messages.append({
-                    "role": "system",
-                    "content": f"当前面试难度为：{difficulty}。请按该难度控制追问深度。"
-                })
-
+    if difficulty:
         if lang == "en":
+            diff_en = {"初级": "junior", "中级": "intermediate", "高级": "senior"}.get(difficulty, difficulty)
             llm_messages.append({
                 "role": "system",
-                "content": "CRITICAL: You MUST reply strictly in English only. Do not use any Chinese characters. Reference question bank/knowledge may be in Chinese; understand it and express your question in English."
-            })
-            llm_messages.append({
-                "role": "system",
-                "content": "Ask only ONE question at a time. Keep the reply complete and concise within a reasonable length. Do NOT output category/difficulty tags like [project/初级] or [technical/Junior]. Reply strictly in English."
+                "content": f"Current interview difficulty: {diff_en}. Control the depth of follow-up questions accordingly."
             })
         else:
             llm_messages.append({
                 "role": "system",
-                "content": "每次只问一个问题，回复完整简洁，控制在合理长度内；不要输出 [project/初级]、[technical/初级] 等分类或难度标签。"
+                "content": f"当前面试难度为：{difficulty}。请按该难度控制追问深度。"
             })
+
+    if lang == "en":
+        llm_messages.append({
+            "role": "system",
+            "content": "CRITICAL: You MUST reply strictly in English only. Do not use any Chinese characters. Reference question bank/knowledge may be in Chinese; understand it and express your question in English."
+        })
+        llm_messages.append({
+            "role": "system",
+            "content": "Ask only ONE question at a time. Keep the reply complete and concise within a reasonable length. Do NOT output category/difficulty tags like [project/初级] or [technical/Junior]. Reply strictly in English."
+        })
+    else:
+        llm_messages.append({
+            "role": "system",
+            "content": "每次只问一个问题，回复完整简洁，控制在合理长度内；不要输出 [project/初级]、[technical/初级] 等分类或难度标签。"
+        })
 
     if mode == "full_mock":
         remaining = max(0, target_questions - user_count)
@@ -1028,9 +1029,9 @@ async def generate_report(session_id: str, user_id: int = 1, job_type: str = "ja
     chat_text = ""
     for msg in clean_hist:
         if msg["role"] == "user":
-            chat_text += f"候选人回答：{msg['content']}\n"
+            chat_text += (f"Candidate answer: {msg['content']}\n" if lang == "en" else f"候选人回答：{msg['content']}\n")
         elif msg["role"] == "assistant":
-            chat_text += f"面试官提问：{msg['content']}\n"
+            chat_text += (f"Interviewer question: {msg['content']}\n" if lang == "en" else f"面试官提问：{msg['content']}\n")
 
     kb_text = get_kb_context(job_type, f"{chat_text}\n{difficulty}", top_k=3)
 
